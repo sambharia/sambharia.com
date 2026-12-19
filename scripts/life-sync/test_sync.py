@@ -6,6 +6,7 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import re
 import sqlite3
 import stat
 import zipfile
@@ -1806,9 +1807,30 @@ class RepoIntegrationTests(unittest.TestCase):
         x = json.loads((data_dir / "x.json").read_text(encoding="utf-8"))
         site = json.loads((data_dir / "site.json").read_text(encoding="utf-8"))
         self.assertEqual(len(x["daily"]), 28)
-        self.assertEqual(len(site["daily"]), 28)
         self.assertEqual(sum(d["views"] for d in x["daily"]), x["impressions"])
+        self.assertEqual(len(site["daily"]), 0 if site["sample"] else 28)
         self.assertEqual(sum(d["views"] for d in site["daily"]), site["pageviews"])
+        for name in ("steps", "site"):
+            payload = json.loads((data_dir / (name + ".json")).read_text())
+            if payload["sample"]:
+                self.assertFalse(payload["daily"] if name == "site" else payload["week"])
+                self.assertEqual(payload["pageviews"] if name == "site" else payload["today"], 0)
+
+    def test_sample_metrics_cannot_render_as_real_data(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        for card in ("steps", "site"):
+            article = re.search(
+                r'<article class="tile tile--' + card + r'.*?</article>',
+                page,
+                re.DOTALL,
+            ).group(0)
+            self.assertIn("life." + card + ".sample", article)
+            self.assertIn("Not connected", article)
+            self.assertIn("{% if life." + card + ".sample %}", article)
+            self.assertIn("{% else %}", article)
+            real_branch = article.split("{% else %}", 1)[1].split("{% endif %}", 1)[0]
+            self.assertNotIn("Not connected", real_branch)
+            self.assertIn("life." + card, real_branch)
 
     def test_new_dashboard_interactions_and_public_sources(self):
         page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")

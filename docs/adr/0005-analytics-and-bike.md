@@ -13,12 +13,13 @@ GitHub Pages hosting, aggregated values only.
 - sambharia.com already runs GA4 in production (`G-NY98ZNQCHH` in
   `_config.yml`), so the site's analytics live in Google Analytics. The GA4
   Data API is free, with quotas far above one small daily pull.
-- X ended free API access; paid pay-per-use API is out of scope. X Premium
-  includes the account analytics dashboard (`x.com/i/account_analytics`) and
-  CSV export. The dashboard fetches its Posts table via the internal
-  `ContentPostListQuery` GraphQL request, which can be replayed locally with
-  copied session headers (same pattern already accepted for YouTube Music and
-  Hevy). Its query id rotates occasionally and the session cookies expire.
+- X ended free API access; paid pay-per-use API is out of scope. The smallest
+  X Premium tier exposes the account analytics dashboard
+  (`x.com/i/account_analytics`) and CSV export. The current dashboard fetches
+  its Content table via the internal `contentPageQuery` GraphQL request
+  (`api.x.com/graphql/.../contentPageQuery`), replayed locally with copied
+  session headers. Its query id rotates occasionally and the session cookies
+  expire. The older `ContentPostListQuery` connector remains supported.
 - Separately, Siddharth mentioned owning a bike and wanting to track its
   odometer via a weekly email prompt and a custom entry flow.
 
@@ -40,12 +41,13 @@ GitHub Pages hosting, aggregated values only.
 
 ### X analytics — local read-only dashboard request replay (free)
 
-- Copy the `ContentPostListQuery` request once from
-  `x.com/i/account_analytics` as cURL; `save_headers.py x` validates it
-  (`auth_token` + `ct0` cookie, matching `x-csrf-token`, GraphQL URL with
-  `ContentPostListQuery`, `from_time`/`to_time` variables) and stores only
-  the needed request shape and headers at
-  `~/.config/life-sync/x_analytics.json` (mode 600).
+- Copy the current `contentPageQuery` request once from X Analytics → Content
+  as cURL; `save_headers.py x` validates it (`auth_token` + `ct0` cookie,
+  matching `x-csrf-token`, approved GraphQL URL, and `from_time`/`to_time`
+  variables) and stores only the needed request shape and headers at
+  `~/.config/life-sync/x_analytics.json` (mode 600). The initial automated
+  setup may read those cookies from the user's own browser via the OS cookie
+  store, without printing them; the ongoing sync only reads the private JSON.
 - The sync rewrites `from_time`/`to_time` to a rolling 56-day window and makes
   at most **one request per local day** from the home IP.
 - `summarize_x_posts` splits posts into the last 28 days vs. the previous 28
@@ -61,8 +63,9 @@ GitHub Pages hosting, aggregated values only.
 
 - Add two cards to the bento grid: **X** and **Site** (6-column half-width on
   desktop, full-width stacked on mobile/tablet), each with 28-day bars.
-- Data files: `_data/life/x.json` and `_data/life/site.json` (sample values
-  until first real sync). The footer note was removed per UI feedback.
+- Data files: `_data/life/x.json` and `_data/life/site.json`. Unconnected
+  sources show **Not connected** with empty metrics, not fixture values. The
+  footer note remains removed per UI feedback.
 
 ### Bike odometer — phase 2 only
 

@@ -39,33 +39,45 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
 
 <div class="bento" id="life-grid">
 
-  <article class="tile tile--steps">
+  <article class="tile tile--steps{% if life.steps.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16c0-1.1.9-2 2-2h1.5a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2ZM14.5 8c0-1.1.9-2 2-2H18a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-1.5a2 2 0 0 1-2-2V8Z"></path><path d="M6.5 14V9.5M12 11v3M17.5 16v-4.5"></path></svg>
         Steps
       </h2>
-      <span class="tile-chip {% if life.steps.vs_yesterday_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
-        {% if life.steps.vs_yesterday_pct > 0 %}+{% endif %}{{ life.steps.vs_yesterday_pct }}% vs yesterday
-      </span>
+      {% if life.steps.sample %}
+        <span class="tile-chip chip-soft">Not connected</span>
+      {% else %}
+        <span class="tile-chip {% if life.steps.vs_yesterday_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
+          {% if life.steps.vs_yesterday_pct > 0 %}+{% endif %}{{ life.steps.vs_yesterday_pct }}% vs yesterday
+        </span>
+      {% endif %}
     </header>
-    <span class="big-number big-number--xl" data-format="number">{{ life.steps.today }}</span><span class="unit">steps today</span>
-    <div class="bar-chart bar-chart--steps" role="img" aria-label="Steps over this week">
-      {% for day in life.steps.week %}
-        {% assign h = day.value | times: 100.0 | divided_by: steps_peak | round %}
-        <div class="bar-col{% if forloop.index0 == life.steps.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}" title="{{ day.value }} steps on {{ day.day }}" data-tooltip="{{ day.value }} steps on {{ day.day }}">
-          <div class="bar-track">
-            <span class="bar-fill" style="height: {{ h }}%;"></span>
+    {% if life.steps.sample %}
+      <div class="tile-empty">
+        <span class="empty-mark" aria-hidden="true">↗</span>
+        <h3>Waiting for your iPhone</h3>
+        <p>Daily step totals will appear here after the one-time Health Shortcut is connected.</p>
+      </div>
+    {% else %}
+      <span class="big-number big-number--xl" data-format="number">{{ life.steps.today }}</span><span class="unit">steps today</span>
+      <div class="bar-chart bar-chart--steps" role="img" aria-label="Steps over this week">
+        {% for day in life.steps.week %}
+          {% assign h = day.value | times: 100.0 | divided_by: steps_peak | round %}
+          <div class="bar-col{% if forloop.index0 == life.steps.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}" title="{{ day.value }} steps on {{ day.day }}" data-tooltip="{{ day.value }} steps on {{ day.day }}">
+            <div class="bar-track">
+              <span class="bar-fill" style="height: {{ h }}%;"></span>
+            </div>
+            <span class="bar-label">{{ day.day }}</span>
           </div>
-          <span class="bar-label">{{ day.day }}</span>
-        </div>
-      {% endfor %}
-    </div>
-    <div class="tile-foot steps-foot">
-      {% if life.steps.distance_km %}<span><strong>{{ life.steps.distance_km }}</strong> km</span>{% endif %}
-      {% if life.steps.active_minutes %}<span><strong>{{ life.steps.active_minutes }}</strong> active min</span>{% endif %}
-      <span><strong>{{ life.steps.streak_days }}</strong>-day streak</span>
-    </div>
+        {% endfor %}
+      </div>
+      <div class="tile-foot steps-foot">
+        {% if life.steps.distance_km %}<span><strong>{{ life.steps.distance_km }}</strong> km</span>{% endif %}
+        {% if life.steps.active_minutes %}<span><strong>{{ life.steps.active_minutes }}</strong> active min</span>{% endif %}
+        <span><strong>{{ life.steps.streak_days }}</strong>-day streak</span>
+      </div>
+    {% endif %}
   </article>
 
   <article class="tile tile--music" id="music-card" style="--art-a: {{ life.music.art_from | default: '#ff9966' }}; --art-b: {{ life.music.art_to | default: '#5b3df5' }};">
@@ -250,37 +262,49 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
     {% endif %}
   </article>
 
-  <article class="tile tile--site">
+  <article class="tile tile--site{% if life.site.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z"></path></svg>
         Site
       </h2>
-      <a class="tile-chip chip-link" href="https://sambharia.com" target="_blank" rel="noopener">{{ life.site.site }}</a>
+      {% if life.site.sample %}
+        <span class="tile-chip chip-soft">Not connected</span>
+      {% else %}
+        <a class="tile-chip chip-link" href="https://sambharia.com" target="_blank" rel="noopener">{{ life.site.site }}</a>
+      {% endif %}
     </header>
-    <div class="analytics-main">
-      <span class="big-number big-number--md" data-format="number">{{ life.site.pageviews }}</span>
-      <span class="unit">pageviews &middot; {{ life.site.period_days }}d</span>
-      <span class="tile-chip analytics-delta {% if life.site.pageviews_delta_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
-        {% if life.site.pageviews_delta_pct > 0 %}+{% endif %}{{ life.site.pageviews_delta_pct }}% vs prev
-      </span>
-    </div>
-    <div class="spark-chart" role="img" aria-label="sambharia.com pageviews per day over the last {{ life.site.period_days }} days">
-      {% for day in life.site.daily %}
-        {% assign h = day.views | times: 100.0 | divided_by: site_peak | round %}
-        <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" title="{{ day.date }} · {{ day.views }} pageviews" data-tooltip="{{ day.date }} · {{ day.views }} pageviews"></span>
-      {% endfor %}
-    </div>
-    <div class="analytics-stats">
-      <span><strong data-format="number">{{ life.site.visitors }}</strong> visitors</span>
-      <span><strong>{% if life.site.visitors_delta_pct > 0 %}+{% endif %}{{ life.site.visitors_delta_pct }}%</strong> visitors vs prev</span>
-    </div>
-    {% if life.site.top_page and life.site.top_page.path %}
-    <div class="tile-foot analytics-top">
-      <span class="mini-label">Top page</span>
-      <span class="analytics-top-text">{{ life.site.top_page.path }}</span>
-      <span class="analytics-top-metric">{{ life.site.top_page.views }} views</span>
-    </div>
+    {% if life.site.sample %}
+      <div class="tile-empty">
+        <span class="empty-mark" aria-hidden="true">↗</span>
+        <h3>Analytics not connected</h3>
+        <p>Real pageviews will appear after Google Analytics grants the local sync read-only access.</p>
+      </div>
+    {% else %}
+      <div class="analytics-main">
+        <span class="big-number big-number--md" data-format="number">{{ life.site.pageviews }}</span>
+        <span class="unit">pageviews &middot; {{ life.site.period_days }}d</span>
+        <span class="tile-chip analytics-delta {% if life.site.pageviews_delta_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
+          {% if life.site.pageviews_delta_pct > 0 %}+{% endif %}{{ life.site.pageviews_delta_pct }}% vs prev
+        </span>
+      </div>
+      <div class="spark-chart" role="img" aria-label="sambharia.com pageviews per day over the last {{ life.site.period_days }} days">
+        {% for day in life.site.daily %}
+          {% assign h = day.views | times: 100.0 | divided_by: site_peak | round %}
+          <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" title="{{ day.date }} · {{ day.views }} pageviews" data-tooltip="{{ day.date }} · {{ day.views }} pageviews"></span>
+        {% endfor %}
+      </div>
+      <div class="analytics-stats">
+        <span><strong data-format="number">{{ life.site.visitors }}</strong> visitors</span>
+        <span><strong>{% if life.site.visitors_delta_pct > 0 %}+{% endif %}{{ life.site.visitors_delta_pct }}%</strong> visitors vs prev</span>
+      </div>
+      {% if life.site.top_page and life.site.top_page.path %}
+      <div class="tile-foot analytics-top">
+        <span class="mini-label">Top page</span>
+        <span class="analytics-top-text">{{ life.site.top_page.path }}</span>
+        <span class="analytics-top-metric">{{ life.site.top_page.views }} views</span>
+      </div>
+      {% endif %}
     {% endif %}
   </article>
 
