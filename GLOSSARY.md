@@ -9,10 +9,10 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   and Writing were dropped.
 - **Snapshot** — the most recent successfully synced values for a card. The
   page is static HTML rebuilt when data changes; it is not a live stream.
-- **Sample data** — placeholder values shipped with the layout before a real
-  source is connected. Marked with `"sample": true` in the card's data file.
-  The on-page sample badge/note was removed per UI feedback; configured
-  sources flip their own flag to `false`.
+- **Sample data** — the unconnected state marked with `"sample": true` in a
+  card's data file. Metrics are zero or empty and the page displays **Not
+  connected**, never plausible-looking fixture numbers. Configured sources
+  flip their own flag to `false`.
 - **life-sync** — the local macOS sync tool in `scripts/life-sync/`. Runs
   hourly from a `launchd` agent on the personal Mac, updates the data files,
   and (when push is enabled) commits and pushes them to GitHub.

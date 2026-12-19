@@ -460,6 +460,49 @@ a.chip-link:visited {
   letter-spacing: -0.055em;
 }
 
+.tile--unconnected {
+  display: flex;
+  flex-direction: column;
+}
+
+.tile-empty {
+  display: flex;
+  flex: 1;
+  min-height: 180px;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  max-width: 300px;
+  padding: 22px 0;
+
+  .empty-mark {
+    display: grid;
+    width: 38px;
+    height: 38px;
+    margin-bottom: 18px;
+    place-items: center;
+    border: 1px solid var(--border-strong);
+    border-radius: 50%;
+    color: var(--ink-soft);
+    font-size: 20px;
+  }
+
+  h3 {
+    margin: 0 0 8px;
+    color: var(--ink);
+    font-size: 1.05rem;
+    font-weight: 600;
+    letter-spacing: -.015em;
+  }
+
+  p {
+    margin: 0;
+    color: var(--ink-soft);
+    font-size: .83rem;
+    line-height: 1.65;
+  }
+}
+
 .big-number--md {
   font-size: clamp(1.65rem, 2.6vw, 2.05rem);
 }

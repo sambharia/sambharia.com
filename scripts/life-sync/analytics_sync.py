@@ -7,8 +7,9 @@ Two independent, opt-in sources:
   stored in ~/.config/life-sync/ga4_service_account.json, plus the numeric
   GA4 property id in config.json (`ga4_property_id`).
 
-* X (@sambharia) -> replays the request the x.com Premium analytics page
-  makes (`ContentPostListQuery`), using headers copied once with
+* X (@sambharia) -> replays the request the x.com Premium analytics Content
+  page makes (`contentPageQuery`, or legacy `ContentPostListQuery`), using
+  headers copied once with
   scripts/life-sync/save_headers.py x and stored in
   ~/.config/life-sync/x_analytics.json. Read-only, one request per day,
   home IP only. Stops on 401/403/404 and keeps the last snapshot.
@@ -458,7 +459,7 @@ def _parse_tweet_date(value) -> datetime | None:
 
 
 def parse_x_posts(payload: dict) -> list[dict]:
-    """Extract post rows from a ContentPostListQuery response."""
+    """Extract rows from current contentPageQuery or legacy analytics responses."""
     entries = _locate_tweets_results(payload) or []
     rows: dict[str, dict] = {}
     for entry in entries:
@@ -666,8 +667,8 @@ def sync_x(
         return False
     except XQueryError as exc:
         log.error(
-            "X analytics: STOP - %s. On x.com/i/account_analytics copy the "
-            "ContentPostListQuery request again and rerun save_headers.py x; "
+            "X analytics: STOP - %s. In X Analytics > Content copy the "
+            "contentPageQuery request again and rerun save_headers.py x; "
             "keeping the last snapshot.",
             exc,
         )

@@ -72,9 +72,10 @@ hourly empty commits.
 | Shipping | Public GitHub events + contribution graph | live / once/day | none |
 | Places | Manual `_data/life/places.yml` | manual | none |
 
-Every source is optional. Unconfigured cards keep their sample values marked
-`"sample": true`; configured cards flip to `"sample": false`. Errors never
-erase the last good snapshot.
+Every source is optional. Unconfigured cards retain `"sample": true`, empty
+metrics, and a visible **Not connected** state; placeholder values must never
+be presented as real activity. Configured cards flip to `"sample": false`.
+Errors never erase the last good snapshot.
 
 ---
 
@@ -142,15 +143,15 @@ reps > 30 or weight > 500 kg, and cap workout duration at 180 minutes.
 
 ### X / x.com analytics
 
-The card uses your own Premium analytics dashboard data (`ContentPostListQuery`)
-replayed read-only once per day from your home IP. It needs your X Premium
-plan to expose the **Posts** analytics table on `x.com/i/account_analytics`
-(X's help pages are not explicit about the cheapest tier; open that page while
-signed in — if the table loads, this works; if not, use the CSV fallback).
+The card uses your own Premium analytics dashboard data, replayed read-only
+once per day from your home IP. The current X Analytics → Content view uses
+`contentPageQuery`; the older `ContentPostListQuery` remains supported. The
+smallest Premium tier works if its Content table loads. If it doesn't, use
+the CSV fallback.
 
-1. In Chrome, open `https://x.com/i/account_analytics` while signed in.
-2. DevTools → Network → filter `ContentPostListQuery` → reload/select the
-   **Posts** tab → click the `ContentPostListQuery` request → **Copy as cURL**.
+1. In Chrome, open `https://x.com/i/account_analytics/content` while signed in.
+2. DevTools → Network → filter `contentPageQuery` → reload/select **Content** →
+   click the `contentPageQuery` request → **Copy as cURL**.
 3. Run:
 
    ```bash

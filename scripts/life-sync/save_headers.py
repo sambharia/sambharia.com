@@ -12,9 +12,9 @@ Never paste these values into chat, an issue, or a commit. Run this locally:
     # right-click -> Copy -> Copy as cURL, then:
     python3 scripts/life-sync/save_headers.py hevy
 
-    # X analytics (Premium): on x.com/i/account_analytics, open DevTools ->
-    # Network -> refresh -> click the "ContentPostListQuery" request ->
-    # right-click -> Copy -> Copy as cURL, then:
+    # X analytics (Premium): on x.com/i/account_analytics/content, open
+    # DevTools -> Network -> refresh -> click the "contentPageQuery" request
+    # (or legacy "ContentPostListQuery") -> right-click -> Copy as cURL, then:
     python3 scripts/life-sync/save_headers.py x
 
     # sambharia.com site analytics (GA4 Data API, free): download a Google
