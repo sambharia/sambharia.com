@@ -23,6 +23,9 @@ import os
 import re
 import sys
 import tempfile
+import xml.etree.ElementTree as ET
+import zipfile
+from collections import Counter
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -69,7 +72,9 @@ def round_steps(value: float) -> int:
     return ((whole + 50) // 100) * 100
 
 
-def validate_payload(payload, now: datetime, tz) -> tuple[date, int]:
+def validate_payload(
+    payload, now: datetime, tz, allow_historical: bool = False
+) -> tuple[date, int]:
     if not isinstance(payload, dict):
         raise ValueError("payload must be a JSON object")
     steps = round_steps(_clean_number(payload.get("steps")))
@@ -87,7 +92,7 @@ def validate_payload(payload, now: datetime, tz) -> tuple[date, int]:
         except ValueError as exc:
             raise ValueError("date is not a valid calendar date") from exc
         delta = (local_today - day).days
-        if delta > MAX_AGE_DAYS:
+        if not allow_historical and delta > MAX_AGE_DAYS:
             raise ValueError(f"date is more than {MAX_AGE_DAYS} days old")
         if delta < -1:
             raise ValueError("date is in the future")
@@ -133,10 +138,11 @@ def apply_health_payload(
     data_dir: Path,
     now: datetime,
     tz,
+    allow_historical: bool = False,
 ) -> tuple[bool, str]:
     """Validate, merge and write steps.json. Returns (changed, message)."""
     try:
-        day, steps = validate_payload(payload, now, tz)
+        day, steps = validate_payload(payload, now, tz, allow_historical=allow_historical)
     except ValueError as exc:
         return False, f"ignored health ping: {exc}"
 
@@ -201,10 +207,77 @@ def apply_health_payload(
     return True, f"steps updated for {latest_text}: {steps:,}"
 
 
+def import_health_export(
+    archive_path: Path,
+    data_dir: Path,
+    now: datetime,
+    tz,
+) -> tuple[bool, str]:
+    """Backfill rounded daily steps from an Apple Health export ZIP.
+
+    Unlike a live Shortcut ping, a historical import may contain older dates.
+    Only daily sums are retained in memory; the raw XML is streamed and never
+    extracted. The existing writer keeps only the latest 60 daily totals.
+    """
+    daily_totals: Counter[str] = Counter()
+    with zipfile.ZipFile(archive_path) as archive:
+        try:
+            source = archive.open("apple_health_export/export.xml")
+        except KeyError as exc:
+            raise ValueError("ZIP does not contain apple_health_export/export.xml") from exc
+        with source:
+            for _, element in ET.iterparse(source, events=("end",)):
+                if element.tag != "Record":
+                    continue
+                if element.get("type") == "HKQuantityTypeIdentifierStepCount":
+                    day = element.get("startDate", "")[:10]
+                    try:
+                        parsed_day = date.fromisoformat(day)
+                        value = float(element.get("value", ""))
+                    except ValueError:
+                        element.clear()
+                        continue
+                    if math.isfinite(value) and 0 <= value <= MAX_STEPS:
+                        daily_totals[parsed_day.isoformat()] += value
+                # Discard raw samples immediately, including source/device metadata.
+                element.clear()
+
+    if not daily_totals:
+        raise ValueError("Health export contains no valid step records")
+
+    # Build the full aggregate once, then write once. This avoids repeatedly
+    # pruning historical dates before older records have been processed.
+    latest_day = max(daily_totals)
+    changed, message = apply_health_payload(
+        {"date": latest_day, "steps": round_steps(daily_totals[latest_day])},
+        data_dir,
+        now,
+        tz,
+        allow_historical=True,
+    )
+    if not changed and not message.startswith("steps snapshot unchanged"):
+        raise ValueError(message)
+
+    path = data_dir / "steps.json"
+    snapshot = json.loads(path.read_text(encoding="utf-8"))
+    ordered = sorted(
+        (day, round_steps(total)) for day, total in daily_totals.items()
+    )[-KEEP_DAYS:]
+    snapshot["history"] = dict(ordered)
+    if len(ordered) == 1:
+        snapshot["updated_at"] = now.astimezone(tz).isoformat(timespec="seconds")
+    _atomic_write_json(path, snapshot)
+    return True, f"Imported {len(ordered)} rounded daily step totals from Apple Health"
+
+
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Apply a Health steps ping to steps.json")
     parser.add_argument("--payload", help="JSON payload string")
     parser.add_argument("--payload-file", help="Read JSON payload from a file")
+    parser.add_argument(
+        "--import-health-export",
+        help="Backfill rounded daily steps from a private Apple Health export ZIP",
+    )
     parser.add_argument(
         "--data-dir",
         default=str(Path(__file__).resolve().parents[2] / "_data/life"),
@@ -213,6 +286,32 @@ def main(argv=None) -> int:
     parser.add_argument("--timezone", default=DEFAULT_TZ)
     parser.add_argument("--now", help="Override current time (ISO 8601); for tests")
     args = parser.parse_args(argv)
+
+    if args.import_health_export:
+        tz = resolve_tz(args.timezone)
+        now = datetime.now(tz)
+        if args.now:
+            try:
+                now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
+                if now.tzinfo is None:
+                    now = now.replace(tzinfo=tz)
+            except ValueError:
+                print("ignored Health import: invalid --now value", file=sys.stderr)
+                return 1
+        try:
+            changed, message = import_health_export(
+                Path(args.import_health_export).expanduser(),
+                Path(args.data_dir),
+                now,
+                tz,
+            )
+        except (OSError, ValueError, zipfile.BadZipFile, ET.ParseError) as exc:
+            print(f"ignored Health import: {exc}", file=sys.stderr)
+            return 1
+        print(message)
+        return 0
+    if args.payload_file and args.payload is not None:
+        parser.error("--payload cannot be combined with --payload-file")
 
     raw = args.payload
     if args.payload_file:

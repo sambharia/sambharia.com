@@ -216,8 +216,25 @@ account is still Viewer on the property.
 
 ### Steps (iPhone Shortcut + GitHub `repository_dispatch`)
 
-Raw Health samples never leave the iPhone. The Shortcut sends only today's
-sum, rounded to the nearest 100 by the workflow.
+For a one-time historical backfill, use Apple's **Health → profile → Export All
+Health Data** and share `export.zip` to this Mac. Keep that ZIP private, then run:
+
+```bash
+python3 scripts/life-sync/update_health.py \
+  --import-health-export ~/Downloads/export.zip
+```
+
+The importer streams the XML inside the ZIP, ignores every metric except steps,
+and publishes only daily sums rounded to the nearest 100. It retains at most 60
+days and never extracts raw Health samples into the repository. Historical dates
+are permitted only through this local importer; live Shortcut pings still use
+the 14-day validation limit. Commit the resulting snapshot through a PR.
+
+For ongoing updates, install the provided signed **Life Steps Ping** Shortcut
+from iCloud Drive. Replace `REPLACE_WITH_GITHUB_TOKEN` in its Authorization
+header with the repository-scoped token below, then run it once and allow Steps
+read access. Raw Health samples never leave the iPhone. The Shortcut sends only
+today's sum, rounded to the nearest 100 by the workflow.
 
 **Create a fine-grained PAT** (GitHub → Settings → Developer settings →
 Fine-grained tokens):
