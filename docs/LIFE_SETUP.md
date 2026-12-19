@@ -1,0 +1,396 @@
+# Life dashboard setup (`/life`)
+
+The dashboard is a static Jekyll page. No server or paid service is involved.
+A small `launchd` agent on your Mac (`scripts/life-sync/sync.py`) runs hourly,
+writes **aggregated** JSON snapshots into `_data/life/`, and optionally commits
+and pushes them so GitHub Pages rebuilds `/life/`.
+
+Everything secret lives outside the repo in `~/.config/life-sync/` (directory
+mode `700`, files mode `600`). Never paste cookies, tokens, or service-account
+keys into chat, an issue, or a commit.
+
+---
+
+## 1. First push
+
+1. Push the repo to `https://github.com/sambharia/sambharia.com` (branch `main`).
+2. On GitHub: **Settings → Pages → Build and deployment → Source: GitHub
+   Actions**. The existing `.github/workflows/jekyll.yml` builds and deploys.
+3. Open `https://sambharia.com/life/` once the workflow finishes.
+
+The workflow also listens for `repository_dispatch` events of type
+`life-health` for the daily Steps ping (see section 4).
+
+---
+
+## 2. Install the local sync agent (one-time, on your Mac)
+
+From the repo root:
+
+```bash
+bash scripts/life-sync/install.sh            # asks whether to auto-push
+# or: bash scripts/life-sync/install.sh --auto-push
+# or: bash scripts/life-sync/install.sh --no-push
+```
+
+It creates:
+
+| What | Where |
+|---|---|
+| Config + credentials | `~/.config/life-sync/` (`700`, files `600`) |
+| Python venv (`ytmusicapi`, `google-auth`) | `~/.local/share/life-sync/venv` |
+| Config file | `~/.config/life-sync/config.json` (`auto_push`, `timezone`, optional `ga4_property_id`) |
+| LaunchAgent (hourly, no wake) | `~/Library/LaunchAgents/com.sambharia.life-sync.plist` |
+| Log | `~/Library/Logs/life-sync.log` |
+
+Useful commands:
+
+```bash
+tail -f ~/Library/Logs/life-sync.log
+launchctl print gui/$UID/com.sambharia.life-sync
+python3 scripts/life-sync/sync.py --repo . --no-push --skip-listening --skip-hevy --skip-x --skip-site
+bash scripts/life-sync/uninstall.sh            # remove agent, keep creds
+bash scripts/life-sync/uninstall.sh --purge    # also delete creds + venv
+```
+
+The agent runs once at install/boot and then hourly, catching up after sleep.
+It never wakes the Mac. If `auto_push` is on (or the agent runs with `--push`),
+it commits only changed `_data/life/*.json` files with a generic message and
+pushes to `main`. Unchanged snapshots are not rewritten, so there are no
+hourly empty commits.
+
+### What is collected, and how often
+
+| Card | Source | Refresh | Credential (local only) |
+|---|---|---|---|
+| Reading | Apple Books SQLite (read-only) | hourly | none |
+| Listening | Public YouTube Music Songs on repeat | hourly | none |
+| Lifting | Hevy web API / CSV import | once/day | `hevy_token.txt` |
+| X | x.com Premium analytics GraphQL replay / CSV import | once/day | `x_analytics.json` |
+| Site | sambharia.com GA4 Data API | once/day | `ga4_service_account.json` + `ga4_property_id` |
+| Steps | iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
+| Shipping | Public GitHub events + contribution graph | live / once/day | none |
+| Places | Manual `_data/life/places.yml` | manual | none |
+
+Every source is optional. Unconfigured cards keep their sample values marked
+`"sample": true`; configured cards flip to `"sample": false`. Errors never
+erase the last good snapshot.
+
+---
+
+## 3. Connect the sources
+
+Each helper reads a **cURL command copied from Chrome DevTools** (or piped on
+stdin), extracts only the needed fields, and saves them privately. Do not
+paste the cURL into chat.
+
+How to copy a request in Chrome: open DevTools → **Network**, reproduce the
+action (refresh the page if needed), click the request, right-click →
+**Copy → Copy as cURL**, then paste it at the helper's prompt and press
+Ctrl-D. In bash, `pbpaste | python3 ...` also works on macOS.
+
+### Apple Books (automatic, nothing to do)
+
+`sync.py` reads `~/Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary/BKLibrary-*.sqlite`
+read-only and publishes the current book, percent progress (1 decimal), and
+books finished this year. It extracts the declared cover image from the
+local EPUB (including expanded `.epub` folders) into
+`assets/images/life/book-cover.jpg`; no book text is published. Only books
+synced to the Mac appear.
+
+### YouTube Music (Listening — now credential-free)
+
+Your public profile is configured automatically:
+
+```text
+https://music.youtube.com/channel/UCy1Dwqendutc78LYWIhDKJA
+```
+
+The hourly sync reads its public **Songs on repeat** shelf without cookies,
+browser headers, or an API key. The card is intentionally labelled **On
+repeat**, not “last played”: this public view is not chronological history.
+It publishes the visible tracks, artists, albums, artwork, and links. Keep
+that profile shelf public for updates; making it private leaves the last
+snapshot in place. The album cover is also a click-to-play/pause button for
+a 30-second public iTunes preview when available (never autoplay).
+
+The optional private-history importer remains in `sync.py` for local use if
+you ever remove the public-channel settings, but it is not needed for this
+setup and no YouTube Music credentials need to be saved.
+
+### Hevy (Lifting)
+
+1. Sign in at `hevy.com`, open DevTools → Network, refresh, pick any
+   `api.hevyapp.com` request, **Copy as cURL**.
+2. Run:
+
+   ```bash
+   python3 scripts/life-sync/save_headers.py hevy
+   ```
+
+   This saves `~/.config/life-sync/hevy_token.txt`. The sync calls
+   `workouts_sync_batch` at most once per day. A 401/403 stops the fetch and
+   keeps the last snapshot; recopy when it expires.
+3. Free fallback without a token: export the CSV from Hevy and import it:
+
+   ```bash
+   python3 scripts/life-sync/sync.py --import-hevy-csv ~/Downloads/hevy.csv
+   ```
+
+Volumes count only `normal` sets (warmup/drop/failure ignored), reject
+reps > 30 or weight > 500 kg, and cap workout duration at 180 minutes.
+
+### X / x.com analytics
+
+The card uses your own Premium analytics dashboard data (`ContentPostListQuery`)
+replayed read-only once per day from your home IP. It needs your X Premium
+plan to expose the **Posts** analytics table on `x.com/i/account_analytics`
+(X's help pages are not explicit about the cheapest tier; open that page while
+signed in — if the table loads, this works; if not, use the CSV fallback).
+
+1. In Chrome, open `https://x.com/i/account_analytics` while signed in.
+2. DevTools → Network → filter `ContentPostListQuery` → reload/select the
+   **Posts** tab → click the `ContentPostListQuery` request → **Copy as cURL**.
+3. Run:
+
+   ```bash
+   python3 scripts/life-sync/save_headers.py x
+   ```
+
+   This writes `~/.config/life-sync/x_analytics.json` (mode `600`) containing
+   the request URL/method, variables, and only the needed headers
+   (`authorization`, `cookie`, `x-csrf-token`, etc.). The helper validates
+   that `auth_token`/`ct0` are present and that the CSRF header matches `ct0`.
+4. The sync rewrites `from_time`/`to_time` to a rolling 56-day window so it
+   can show the last 28 days and compare with the previous 28 days.
+
+If the log says `401`/`403` (session expired) or `404` (query id rotated),
+recopy the request and re-run the helper; the last snapshot stays published.
+
+CSV fallback (manual export from `analytics.x.com`):
+
+```bash
+python3 scripts/life-sync/sync.py --import-x-csv ~/Downloads/x_analytics.csv
+```
+
+The importer recognises common column names (`Post id`/`id`, `Date` + `Time`,
+`Post text`, `Impressions`, `Likes`, `Retweets`, `Replies`, `Bookmarks`,
+`Engagements`, `Post link`). Numeric values are summed into `_data/life/x.json`.
+
+### sambharia.com analytics (GA4 Data API, free)
+
+The site already loads GA4 (`google_analytics: G-NY98ZNQCHH` in
+`_config.yml`, production only). The **Data API** is free and needs a Google
+Cloud service account with Viewer access to the GA4 property. One-time setup:
+
+1. Find the **numeric** GA4 property id: GA4 → **Admin → Property settings**
+   (it is a number like `123456789`, not the `G-...` measurement id).
+2. In Google Cloud Console (same Google account is fine):
+   - Enable **Google Analytics Data API** (APIs & Services → Library).
+   - Create a **Service Account** (IAM & Admin → Service Accounts → Create).
+   - Create and download a **JSON key** for it.
+   - Copy the service account's `client_email`.
+3. In GA4 → **Admin → Property access management → +** add that email as
+   **Viewer**.
+4. Save everything locally:
+
+   ```bash
+   python3 scripts/life-sync/save_headers.py ga4 \
+     --file ~/Downloads/service-account-xxxx.json \
+     --property-id 123456789
+   ```
+
+   This stores the key at `~/.config/life-sync/ga4_service_account.json`
+   (mode `600`) and sets `ga4_property_id` in `config.json`, preserving other
+   keys. You can also update only the property id with
+   `--property-id <number>` (no `--file`).
+
+The sync makes four small `runReport` calls once per local day: last 28 days
+totals (pageviews + active users), previous 28 days totals for the delta,
+daily pageviews by date, and the top page path. The GA4 reports end
+**yesterday** (complete days), so the Site sparkline also ends yesterday.
+Requires `google-auth`, which `install.sh` installs into the venv. On
+401/403 the log shows `STOP` and keeps the last snapshot — check the service
+account is still Viewer on the property.
+
+### Steps (iPhone Shortcut + GitHub `repository_dispatch`)
+
+Raw Health samples never leave the iPhone. The Shortcut sends only today's
+sum, rounded to the nearest 100 by the workflow.
+
+**Create a fine-grained PAT** (GitHub → Settings → Developer settings →
+Fine-grained tokens):
+
+- Repository access: **Only select repositories → `sambharia/sambharia.com`**
+- Permissions: **Contents → Read and write** (required to call
+  `repository_dispatch`).
+- Short expiry is fine; regenerate and paste into the Shortcut when it expires.
+
+**Build the Shortcut** (iOS Shortcuts app):
+
+1. **Find Health Samples**: Type `Steps`, Start Date `is today`. (If your iOS
+   version offers the simpler "Get Health Sample" / "Find Health Samples"
+   action, pick Step Count and today.)
+2. **Calculate Statistics**: Sum of the samples. (If no samples exist, set
+   the result to 0 with an If / Otherwise.)
+3. **Format Date**: Current Date, Date Format `ISO 8601` (or Custom
+   `yyyy-MM-dd`), include time off → gives `YYYY-MM-DD`.
+4. *(Optional but recommended)* **Get Contents of URL** to test, or go
+   straight to the dispatch action:
+   - URL:
+     `https://api.github.com/repos/sambharia/sambharia.com/dispatches`
+   - Method: **POST**
+   - Headers:
+     - `Authorization: Bearer <your fine-grained PAT>`
+     - `Accept: application/vnd.github+json`
+     - `Content-Type: application/json`
+   - Request Body: **JSON**:
+
+     ```json
+     {
+       "event_type": "life-health",
+       "client_payload": {
+         "date": "2026-12-19",
+         "steps": 10482
+       }
+     }
+     ```
+
+     In Shortcuts, use the magic variables for the formatted date and the
+     summed steps inside the JSON fields.
+5. Name it (e.g. "Life Steps Ping"). Test it once manually: the GitHub
+   Actions tab should show a workflow run called `repository_dispatch`, commit
+   `Update steps snapshot`, then build/deploy. `_data/life/steps.json` flips
+   to `"sample": false` with the rounded value.
+6. **Automation**: Shortcuts → Automation → **New Automation** → Time of Day
+   → e.g. **23:50 daily**, Run Immediately, run the shortcut.
+
+Details:
+
+- `update_health.py` validates steps (`0..200000`, rounded to nearest 100) and
+  `date` (`YYYY-MM-DD`, within the last 14 days; omitted means today in
+  `Asia/Kolkata`). Invalid payloads are ignored with no data change.
+- It keeps up to 60 days of history in `steps.json`, recomputes the current
+  week (Mon–Sun), the day-over-day percentage, and the streak. The first real
+  ping replaces the sample week/hour history.
+- The workflow commits `_data/life/steps.json` with `GITHUB_TOKEN`
+  (`contents: write`) and pushes before building. `GITHUB_TOKEN` pushes do
+  not retrigger workflows, so there is no loop.
+- A daily PAT expiry or missing Shortcut run simply leaves the previous
+  snapshot in place.
+
+### Shipping (nothing to set up)
+
+The card renders a static fallback from `_data/life/shipping.yml` and then
+`assets/js/life.js` replaces it with live public GitHub events for
+`github_username` (unauthenticated public API). Edit the username/fallback in
+that YAML file if needed.
+
+The contribution heatmap uses the same public graph as the GitHub profile.
+The local sync caches 371 public day counts in `_data/life/contributions.json`
+once/day; the browser can fetch the public graph if that snapshot is absent.
+Every day has a hover/focus label and clicking it opens the GitHub profile.
+No token or private contribution data is needed.
+
+### Places (manual)
+
+Edit `_data/life/places.yml` (country code, label, note, `home: true` for
+India). Then regenerate the SVG include:
+
+```bash
+python3 scripts/build_places_map.py
+```
+
+It downloads Natural Earth 110m GeoJSON and writes `_includes/life-map.svg`
+(committed output). The current map highlights India (home), Japan, Thailand,
+and UAE (`Dubai, UAE`).
+
+---
+
+## 4. Running a sync manually
+
+```bash
+# Everything configured, no push:
+python3 scripts/life-sync/sync.py --repo . --no-push
+
+# Force a daily source to refetch today:
+python3 scripts/life-sync/sync.py --repo . --no-push --force-hevy
+python3 scripts/life-sync/sync.py --repo . --no-push --force-x
+python3 scripts/life-sync/sync.py --repo . --no-push --force-site
+python3 scripts/life-sync/sync.py --repo . --no-push --force-shipping
+
+# Skip selected sources:
+python3 scripts/life-sync/sync.py --repo . --no-push --skip-listening --skip-hevy --skip-x --skip-site
+```
+
+With `auto_push` in config (or `--push`), changes are committed and pushed
+after all sources run. `--import-hevy-csv` and `--import-x-csv` write their
+snapshot and exit without pushing; commit/push those yourself or re-run the
+sync with `--push`.
+
+---
+
+## 5. Moving to a new Mac
+
+1. Clone the repo and run `bash scripts/life-sync/install.sh` (this replaces
+   the old LaunchAgent on the same label).
+2. Copy `~/.config/life-sync/` securely from the old Mac (or re-run the
+   helpers: YT Music headers, Hevy token, X request, GA4 key). Do not put it
+   in git/cloud notes.
+3. On the old Mac run `bash scripts/life-sync/uninstall.sh --purge`.
+4. Apple Books reading works on the new Mac once your library syncs there.
+
+---
+
+## 6. Troubleshooting
+
+- **Nothing updates**: `tail -f ~/Library/Logs/life-sync.log`; run
+  `python3 scripts/life-sync/sync.py --repo . --no-push --verbose`.
+- **A card still shows sample values**: its source isn't configured yet
+  (missing file in `~/.config/life-sync/`) or the first sync hasn't run.
+- **`401`/`403`**: Hevy/X session or token expired — recopy with
+  `save_headers.py hevy|x`; for GA4 check service-account Viewer access and
+  that the property id is numeric. YT Music is public and needs no recopy.
+- **`404` from X**: the `ContentPostListQuery` id rotated — recopy the request
+  with `save_headers.py x`.
+- **`git push` failed**: the Mac's git credentials don't allow pushing;
+  check `git -C <repo> push` manually (installer's agent uses your normal git
+  credential helper).
+- **Steps workflow ignored my ping**: check the payload JSON matches
+  `event_type: life-health`, steps is a number, and the PAT has Contents:
+  read/write on the repo; look at the workflow run's "Ingest health ping" log.
+- **Tests**: `python3 -m unittest discover -s scripts/life-sync -p 'test_*.py'`
+  (stdlib only; no network or secrets needed).
+
+---
+
+## 7. Privacy notes
+
+- The repo publishes only aggregated/rounded values: rounded steps (nearest
+  100) and a 60-day date history, workout volume/PRs/last workout, book title
+  and progress, current/recent tracks, X post-level aggregate metrics and one
+  public top-post snippet, site pageview totals/top path, manual places.
+- Credentials, cookies, raw Health samples, GA4 service-account keys, and
+  browser cURLs are never committed or logged. Helpers never echo secret
+  values.
+- Sync traffic is a handful of small requests per hour/day from the home IP.
+  Each employer/API sees only its own normal app-like request volume.
+
+---
+
+## 8. Phase 2 (recorded, not built yet): Bike odometer
+
+Siddharth also owns a bike and wants to track its odometer. Planned idea, to
+be built after the current cards:
+
+- A weekly **email prompt** (or Shortcut reminder) to enter the current
+  odometer reading.
+- A small **manual entry** flow (form/shortcut → GitHub data update) that
+  updates a custom **Bike** card or dashboard with weekly/period distance
+  ridden (difference between readings), average per week, and last updated
+  date.
+- Store only the odometer history/aggregates in `_data/life/` (public-safe,
+  no location/trip details). Keep raw receipts/photos private.
+
+Nothing for the bike is implemented in this phase; the existing cards and
+sources above are unaffected.

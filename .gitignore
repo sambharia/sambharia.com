@@ -13,3 +13,9 @@ _includes/notes_graph.json
 
 # Obsidian config
 .obsidian/
+
+# Life sync local environment
+scripts/life-sync/.venv/
+__pycache__/
+*.pyc
+.DS_Store

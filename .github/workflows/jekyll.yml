@@ -11,12 +11,19 @@ on:
   push:
     branches: ["main"]
 
+  # Daily steps ping from the iPhone Health Shortcut (repository_dispatch).
+  # The payload is validated by scripts/life-sync/update_health.py; only
+  # {date, steps} is accepted and steps are rounded to the nearest 100.
+  repository_dispatch:
+    types: [life-health]
+
   # Allows you to run this workflow manually from the Actions tab
   workflow_dispatch:
 
 # Sets permissions of the GITHUB_TOKEN to allow deployment to GitHub Pages
+# and committing the updated steps snapshot from a health ping.
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -37,6 +44,23 @@ jobs:
           # Full git history so jekyll-last-modified-at can compute accurate
           # last-modified dates (used in sitemap/feed freshness signals).
           fetch-depth: 0
+      - name: Ingest health ping
+        if: github.event_name == 'repository_dispatch' && github.event.action == 'life-health'
+        env:
+          HEALTH_PAYLOAD: ${{ toJson(github.event.client_payload) }}
+        run: python3 scripts/life-sync/update_health.py --payload "$HEALTH_PAYLOAD"
+      - name: Commit updated steps snapshot
+        if: github.event_name == 'repository_dispatch' && github.event.action == 'life-health'
+        run: |
+          if [ -n "$(git status --porcelain -- _data/life/steps.json)" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add -- _data/life/steps.json
+            git commit -m "Update steps snapshot"
+            git push
+          else
+            echo "No steps data change to commit."
+          fi
       - name: Setup Ruby
         # https://github.com/ruby/setup-ruby/releases/tag/v1.207.0
         uses: ruby/setup-ruby@4a9ddd6f338a97768b8006bf671dfbad383215f4

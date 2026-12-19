@@ -1,0 +1,51 @@
+{
+  "sample": false,
+  "volume_week_kg": 6880,
+  "sessions_week": 2,
+  "sessions_target": 5,
+  "volume_delta_pct": 0,
+  "personal_best": {
+    "exercise": "Seated Row (Machine)",
+    "weight_kg": 75,
+    "reps": 17
+  },
+  "last_workout": {
+    "name": "Pull",
+    "date": "Dec 18",
+    "duration_min": 28,
+    "exercises": 4,
+    "volume_kg": 3355
+  },
+  "today_index": 5,
+  "week": [
+    {
+      "day": "M",
+      "value": 0
+    },
+    {
+      "day": "T",
+      "value": 0
+    },
+    {
+      "day": "W",
+      "value": 0
+    },
+    {
+      "day": "T",
+      "value": 3525
+    },
+    {
+      "day": "F",
+      "value": 3355
+    },
+    {
+      "day": "S",
+      "value": 0
+    },
+    {
+      "day": "S",
+      "value": 0
+    }
+  ],
+  "updated_at": "2026-12-19T17:37:17+05:30"
+}

@@ -1,0 +1,7 @@
+# Static fallback values for the Shipping card.
+# assets/js/life.js replaces these with live public GitHub events when it loads.
+github_username: "sambharia"
+events_this_week: 14
+repos_touched: 3
+latest_repo: "sambharia/sambharia.com"
+latest_message: "Add life dashboard"

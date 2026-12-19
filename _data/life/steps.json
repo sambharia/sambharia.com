@@ -1,0 +1,19 @@
+{
+  "sample": true,
+  "today": 10482,
+  "distance_km": 7.8,
+  "active_minutes": 68,
+  "streak_days": 12,
+  "vs_yesterday_pct": 14,
+  "today_index": 5,
+  "week": [
+    {"day": "M", "value": 8240},
+    {"day": "T", "value": 11210},
+    {"day": "W", "value": 9680},
+    {"day": "T", "value": 7490},
+    {"day": "F", "value": 12840},
+    {"day": "S", "value": 10482},
+    {"day": "S", "value": 0}
+  ],
+  "updated_at": "2026-12-19T18:30:00+05:30"
+}

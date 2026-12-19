@@ -143,6 +143,21 @@
   </script>
   {% endif %}
 
+  <!-- Theme bootstrap for the life dashboard (avoid light/dark flash) -->
+  {% if page.layout == "life" %}
+  <script>
+    (function () {
+      try {
+        var saved = localStorage.getItem("life-theme");
+        var theme = saved === "light" || saved === "dark"
+          ? saved
+          : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        document.documentElement.setAttribute("data-theme", theme);
+      } catch (e) {}
+    })();
+  </script>
+  {% endif %}
+
   <link rel="stylesheet" href="{{ site.baseurl }}/styles.css">
 
   <!-- Google Analytics (GA4) -->

@@ -1,0 +1,1867 @@
+#!/usr/bin/env python3
+"""Unit tests for the life dashboard sync helpers (no network, no secrets)."""
+
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import sqlite3
+import stat
+import zipfile
+import sys
+import tempfile
+import unittest
+import urllib.error
+import urllib.parse
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import analytics_sync  # noqa: E402
+import media_sync  # noqa: E402
+import save_headers  # noqa: E402
+import sync  # noqa: E402
+import update_health  # noqa: E402
+
+TZ = ZoneInfo("Asia/Kolkata")
+NOW = datetime(2026, 12, 19, 18, 30, tzinfo=TZ)  # Saturday
+
+
+def make_workout(wid, start, minutes, name, exercises):
+    return {
+        "id": wid,
+        "name": name,
+        "start_time": start.timestamp(),
+        "end_time": (start + timedelta(minutes=minutes)).timestamp(),
+        "updated_at": "2026-12-19T10:00:00Z",
+        "exercises": exercises,
+    }
+
+
+def make_exercise(title, sets):
+    return {"title": title, "sets": sets}
+
+
+def make_set(weight, reps, indicator="normal"):
+    return {"indicator": indicator, "weight_kg": weight, "reps": reps}
+
+
+class ReadingTests(unittest.TestCase):
+    def test_summarize_prefers_latest_in_progress_book(self):
+        rows = [
+            {
+                "title": "Finished Book",
+                "author": "F. Author",
+                "progress": 1.0,
+                "last_opened": datetime(2026, 12, 18, 9, tzinfo=TZ),
+                "finished_at": datetime(2026, 12, 18, 9, tzinfo=TZ),
+                "finished": True,
+                "pages": 300,
+            },
+            {
+                "title": "Current Book",
+                "author": "C. Author",
+                "progress": 0.5,
+                "last_opened": datetime(2026, 12, 10, 9, tzinfo=TZ),
+                "finished_at": None,
+                "finished": False,
+                "pages": 200,
+            },
+            {
+                "title": "Old Finished",
+                "author": "O. Author",
+                "progress": 1.0,
+                "last_opened": datetime(2025, 12, 1, 9, tzinfo=TZ),
+                "finished_at": datetime(2025, 12, 1, 9, tzinfo=TZ),
+                "finished": True,
+                "pages": 120,
+            },
+        ]
+        result = sync.summarize_reading(rows, NOW, TZ)
+        self.assertEqual(result["title"], "Current Book")
+        self.assertEqual(result["progress_pct"], 50.0)
+        self.assertEqual(result["current_page"], 100)
+        self.assertEqual(result["total_pages"], 200)
+        self.assertEqual(result["books_finished_year"], 1)
+        self.assertEqual(result["last_opened"], "2026-12-10")
+        self.assertFalse(result["sample"])
+
+    def test_summarize_handles_missing_pages_and_empty(self):
+        rows = [
+            {
+                "title": "No Pages",
+                "author": "",
+                "progress": 0.25,
+                "last_opened": datetime(2026, 12, 19, 9, tzinfo=TZ),
+                "finished_at": None,
+                "finished": False,
+                "pages": 0,
+            }
+        ]
+        result = sync.summarize_reading(rows, NOW, TZ)
+        self.assertIsNone(result["current_page"])
+        self.assertIsNone(result["total_pages"])
+        self.assertEqual(result["author"], "Unknown author")
+        self.assertIsNone(sync.summarize_reading([], NOW, TZ))
+        self.assertIsNone(sync.summarize_reading(rows[:0], NOW, TZ))
+
+    def test_read_books_rows_filters_hidden_and_sample(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            db = Path(tmp) / "BKLibrary-test.sqlite"
+            con = sqlite3.connect(db)
+            con.execute(
+                """CREATE TABLE ZBKLIBRARYASSET (
+                    ZTITLE VARCHAR, ZAUTHOR VARCHAR, ZREADINGPROGRESS FLOAT,
+                    ZLASTOPENDATE TIMESTAMP, ZDATEFINISHED TIMESTAMP,
+                    ZISFINISHED INTEGER, ZPAGECOUNT INTEGER, ZPATH VARCHAR,
+                    ZISHIDDEN INTEGER, ZISSAMPLE INTEGER)"""
+            )
+            opened = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+            apple_ts = opened.timestamp() - sync.APPLE_EPOCH_OFFSET
+            con.execute(
+                "INSERT INTO ZBKLIBRARYASSET VALUES (?,?,?,?,?,?,?,?,?,?)",
+                (" Visible  Book ", "Author", 0.42, apple_ts, 0, 0, 210, "/books/a.epub", 0, 0),
+            )
+            con.execute(
+                "INSERT INTO ZBKLIBRARYASSET VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("Hidden", "Author", 0.1, apple_ts, 0, 0, 100, "", 1, 0),
+            )
+            con.execute(
+                "INSERT INTO ZBKLIBRARYASSET VALUES (?,?,?,?,?,?,?,?,?,?)",
+                ("Sample", "Author", 0.1, apple_ts, 0, 0, 100, "", 0, 1),
+            )
+            con.commit()
+            con.close()
+
+            rows = sync.read_books_rows(db, TZ)
+            self.assertEqual(len(rows), 1)
+            row = rows[0]
+            self.assertEqual(row["title"], "Visible Book")
+            self.assertEqual(row["pages"], 210)
+            self.assertEqual(row["path"], "/books/a.epub")
+            self.assertEqual(row["last_opened"].astimezone(TZ).strftime("%Y-%m-%d"), "2026-12-19")
+            self.assertFalse(row["finished"])
+
+
+class ListeningTests(unittest.TestCase):
+    def _history(self):
+        return [
+            {
+                "videoId": "abc",
+                "title": "Song A",
+                "artists": [{"name": "Artist A"}],
+                "album": {"name": "Album A"},
+                "duration": "4:05",
+                "duration_seconds": 245,
+                "thumbnails": [{"url": "https://img/small"}, {"url": "https://img/big"}],
+            },
+            # Duplicate of the current track: excluded from "recent".
+            {"videoId": "abc", "title": "Song A", "artists": [{"name": "Artist A"}]},
+            {"videoId": "", "title": "No video"},
+            {"title": "Missing id"},
+            {
+                "videoId": "def",
+                "title": "Song B",
+                "artists": [{"name": "Artist B"}, {"name": "Artist C"}],
+                "album": {"name": "Album B"},
+                "duration": "3:20",
+                "thumbnails": [],
+            },
+            {
+                "videoId": "ghi",
+                "title": "Song C",
+                "artists": [{"name": "Artist D"}],
+                "duration_seconds": 61,
+            },
+        ]
+
+    def test_summarize_listening_history(self):
+        result = sync.summarize_listening(self._history())
+        self.assertEqual(result["title"], "Song A")
+        self.assertEqual(result["artist"], "Artist A")
+        self.assertEqual(result["album"], "Album A")
+        self.assertEqual(result["duration"], "4:05")
+        self.assertEqual(result["url"], "https://music.youtube.com/watch?v=abc")
+        self.assertEqual(result["art_url"], "https://img/big")
+        self.assertFalse(result["is_playing"])
+        self.assertFalse(result["sample"])
+        self.assertEqual([t["title"] for t in result["recent"]], ["Song B", "Song C"])
+        self.assertEqual(result["recent"][0]["artist"], "Artist B, Artist C")
+        self.assertEqual(result["recent"][1]["duration"], "1:01")
+        self.assertIsNone(sync.summarize_listening([]))
+        self.assertIsNone(sync.summarize_listening("nope"))
+
+    def test_sync_listening_saves_snapshot_and_skips_unchanged(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            headers = tmp_path / "ytmusic_headers.json"
+            headers.write_text(
+                json.dumps(
+                    {"authorization": "SAPISIDHASH 1_x", "cookie": "SID=1", "x-goog-authuser": "0"}
+                ),
+                encoding="utf-8",
+            )
+            data_dir = tmp_path / "_data/life"
+            data_dir.mkdir(parents=True)
+            existing = {
+                "sample": True,
+                "title": "Sample",
+                "recent": [],
+                "updated_at": "2026-12-19T18:30:00+05:30",
+            }
+            (data_dir / "music.json").write_text(json.dumps(existing), encoding="utf-8")
+
+            calls = []
+
+            class FakeClient:
+                def __init__(self, auth):
+                    calls.append(auth)
+
+                def get_history(self):
+                    return self._history()
+
+            FakeClient._history = self._history
+
+            changed = sync.sync_listening(
+                headers, data_dir, NOW, client_factory=lambda h: FakeClient(h)
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "music.json").read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            self.assertEqual(saved["title"], "Song A")
+            self.assertEqual(calls[0]["cookie"], "SID=1")
+            self.assertEqual(calls[0]["x-goog-authuser"], "0")
+            self.assertEqual(stat.S_IMODE(headers.stat().st_mode), 0o600)
+
+            # Same data an hour later -> no rewrite, so no hourly commit churn.
+            changed_again = sync.sync_listening(
+                headers,
+                data_dir,
+                NOW + timedelta(hours=1),
+                client_factory=lambda h: FakeClient(h),
+            )
+            self.assertFalse(changed_again)
+
+    def test_sync_listening_keeps_last_snapshot_on_auth_or_network_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            headers = tmp_path / "ytmusic_headers.json"
+            headers.write_text(
+                json.dumps({"authorization": "SAPISIDHASH x", "cookie": "SID=1"}),
+                encoding="utf-8",
+            )
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            path = data_dir / "music.json"
+            path.write_text('{"title": "Last good"}\n', encoding="utf-8")
+            before = path.read_bytes()
+
+            class AuthFail:
+                def __init__(self, auth):
+                    pass
+
+                def get_history(self):
+                    raise RuntimeError("Server returned HTTP 401: Unauthorized")
+
+            class NetFail(AuthFail):
+                def get_history(self):
+                    raise TimeoutError("timed out")
+
+            for factory in (lambda h: AuthFail(h), lambda h: NetFail(h)):
+                with self.assertLogs("life-sync", level="INFO") as logs:
+                    changed = sync.sync_listening(headers, data_dir, NOW, client_factory=factory)
+                self.assertFalse(changed)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertTrue(any("keeping the last snapshot" in m for m in logs.output))
+
+    def test_sync_listening_missing_or_invalid_headers(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            missing = tmp_path / "missing.json"
+            self.assertFalse(
+                sync.sync_listening(missing, data_dir, NOW, client_factory=lambda h: None)
+            )
+            bad = tmp_path / "bad.json"
+            bad.write_text(json.dumps({"authorization": "SAPISIDHASH x"}), encoding="utf-8")
+            self.assertFalse(
+                sync.sync_listening(bad, data_dir, NOW, client_factory=lambda h: None)
+            )
+
+
+class LiftingTests(unittest.TestCase):
+    def _workouts(self):
+        return [
+            make_workout(
+                "w1",
+                datetime(2026, 12, 9, 10, 0, tzinfo=TZ),  # previous week
+                50,
+                "Leg day",
+                [make_exercise("Squat", [make_set(50, 10)])],  # 500 kg prev week
+            ),
+            make_workout(
+                "w2",
+                datetime(2026, 12, 15, 10, 0, tzinfo=TZ),
+                60,
+                "Push day",
+                [
+                    make_exercise(
+                        "Bench press",
+                        [
+                            make_set(40, 10, "warmup"),  # ignored
+                            make_set(80, 5),  # 400 kg
+                            make_set(1000, 5),  # outlier weight, ignored
+                        ],
+                    ),
+                    make_exercise("Squat", [make_set(100, 3)]),  # 300 kg, best e1RM 110
+                    make_exercise("Plank", [make_set(0, 5)]),  # bodyweight: no volume
+                ],
+            ),
+            make_workout(
+                "w3",
+                datetime(2026, 12, 17, 18, 0, tzinfo=TZ),
+                45,
+                "Pull day",
+                [
+                    make_exercise("Row", [make_set(60, 10)]),  # 600 kg
+                    make_exercise("Curl", [{"indicator": "normal", "weight_kg": 15, "reps": 50}]),
+                ],
+            ),
+        ]
+
+    def test_summarize_workouts_metrics(self):
+        result = sync.summarize_workouts(self._workouts(), NOW, TZ, sessions_target=5)
+        self.assertEqual(result["volume_week_kg"], 1300)
+        self.assertEqual(result["sessions_week"], 2)
+        self.assertEqual(result["sessions_target"], 5)
+        self.assertEqual(result["volume_delta_pct"], 160)  # 1300 vs 500
+        self.assertEqual(result["today_index"], 5)
+        self.assertEqual([d["day"] for d in result["week"]], list("MTWTFSS"))
+        self.assertEqual(
+            [d["value"] for d in result["week"]],
+            [0, 700, 0, 600, 0, 0, 0],
+        )
+        self.assertEqual(
+            result["personal_best"], {"exercise": "Squat", "weight_kg": 100, "reps": 3}
+        )
+        self.assertEqual(result["last_workout"]["name"], "Pull day")
+        self.assertEqual(result["last_workout"]["date"], "Dec 17")
+        self.assertEqual(result["last_workout"]["duration_min"], 45)
+        self.assertEqual(result["last_workout"]["exercises"], 1)  # curl set invalid
+        self.assertEqual(result["last_workout"]["volume_kg"], 600)
+        self.assertFalse(result["sample"])
+        self.assertIsNone(sync.summarize_workouts([], NOW, TZ))
+
+    def test_stale_week_has_zero_sessions_and_no_division_error(self):
+        old = make_workout(
+            "w1",
+            datetime(2026, 11, 1, 10, 0, tzinfo=TZ),
+            40,
+            "Old",
+            [make_exercise("Row", [make_set(50, 10)])],
+        )
+        result = sync.summarize_workouts([old], NOW, TZ)
+        self.assertEqual(result["volume_week_kg"], 0)
+        self.assertEqual(result["sessions_week"], 0)
+        self.assertEqual(result["volume_delta_pct"], 0)
+        self.assertEqual([d["value"] for d in result["week"]], [0] * 7)
+        self.assertEqual(result["last_workout"]["name"], "Old")
+
+    def test_parse_hevy_csv_and_summarize(self):
+        csv_text = (
+            '"title","start_time","end_time","description","exercise_title","superset_id",'
+            '"exercise_notes","set_index","set_type","weight_kg","reps","distance_km",'
+            '"duration_seconds","rpe"\n'
+            '"Push day","15 Dec 2026, 08:00","15 Dec 2026, 08:45","","Bench press",,"",0,'
+            '"warmup",40,10,,0,7\n'
+            '"Push day","15 Dec 2026, 08:00","15 Dec 2026, 08:45","","Bench press",,"",1,'
+            '"normal",80,5,,0,8.5\n'
+            '"Push day","15 Dec 2026, 08:00","15 Dec 2026, 08:45","","Overhead press",,"",2,'
+            '"normal",50,8,,0,8\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hevy.csv"
+            path.write_text(csv_text, encoding="utf-8")
+            workouts = sync.parse_hevy_csv(path, TZ)
+            self.assertEqual(len(workouts), 1)
+            self.assertEqual(workouts[0]["name"], "Push day")
+            result = sync.summarize_workouts(workouts, NOW, TZ)
+            self.assertEqual(result["volume_week_kg"], 80 * 5 + 50 * 8)
+            self.assertEqual(result["sessions_week"], 1)
+            self.assertEqual(result["last_workout"]["duration_min"], 45)
+            self.assertEqual(result["last_workout"]["exercises"], 2)
+            self.assertEqual(result["personal_best"]["exercise"], "Bench press")
+
+        lbs_csv = (
+            '"title","start_time","end_time","exercise_title","set_type","weight_lbs","reps"\n'
+            '"Upper","16 Dec 2026, 09:00","16 Dec 2026, 09:30","Row","normal",220,10\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hevy_lbs.csv"
+            path.write_text(lbs_csv, encoding="utf-8")
+            result = sync.summarize_workouts(sync.parse_hevy_csv(path, TZ), NOW, TZ)
+            self.assertAlmostEqual(result["volume_week_kg"], round(220 / 2.2046226218 * 10), delta=1)
+
+    def test_load_hevy_token_variants(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "hevy_token.txt"
+            for raw, expected in [
+                ("abc.def.ghi", "Bearer abc.def.ghi"),
+                ("Bearer abc.def", "Bearer abc.def"),
+                ("authorization: Bearer abc.def", "Bearer abc.def"),
+                ('{"access_token": "abc.def"}', "Bearer abc.def"),
+            ]:
+                path.write_text(raw, encoding="utf-8")
+                self.assertEqual(sync.load_hevy_token(path), expected)
+                self.assertEqual(stat.S_IMODE(path.stat().st_mode), 0o600)
+            path.write_text("   ", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                sync.load_hevy_token(path)
+
+    def test_sync_hevy_daily_skip_and_auth_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            token_path = tmp_path / "hevy_token.txt"
+            token_path.write_text("Bearer abc", encoding="utf-8")
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            existing = {
+                "sample": False,
+                "volume_week_kg": 999,
+                "sessions_target": 5,
+                "updated_at": NOW.isoformat(timespec="seconds"),
+            }
+            lifting_path = data_dir / "lifting.json"
+            lifting_path.write_text(json.dumps(existing), encoding="utf-8")
+
+            def unexpected(_token):
+                raise AssertionError("should be skipped today")
+
+            self.assertFalse(sync.sync_hevy(token_path, data_dir, NOW + timedelta(hours=2), TZ, fetcher=unexpected))
+
+            def failing(_token):
+                raise sync.HevyAuthError("Hevy rejected the saved token (HTTP 401)")
+
+            before = lifting_path.read_bytes()
+            with self.assertLogs("life-sync", level="INFO"):
+                self.assertFalse(sync.sync_hevy(token_path, data_dir, NOW, TZ, force=True, fetcher=failing))
+            self.assertEqual(lifting_path.read_bytes(), before)
+
+            changed = sync.sync_hevy(
+                token_path, data_dir, NOW, TZ, force=True, fetcher=lambda _t: self._workouts()
+            )
+            self.assertTrue(changed)
+            saved = json.loads(lifting_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved["volume_week_kg"], 1300)
+            self.assertFalse(saved["sample"])
+
+    def test_fetch_hevy_workouts_paginates(self):
+        bodies = []
+
+        class FakeResponse:
+            def __init__(self, payload):
+                self._data = json.dumps(payload).encode("utf-8")
+
+            def read(self):
+                return self._data
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *args):
+                return False
+
+        pages = [
+            {"updated": [{"id": "w1", "updated_at": "t1"}], "isMore": True},
+            {"updated": [{"id": "w2", "updated_at": "t2"}], "isMore": False},
+        ]
+
+        def fake_opener(request, timeout=30):
+            bodies.append(json.loads(request.data.decode("utf-8")))
+            self.assertEqual(request.get_header("Content-type"), "application/json")
+            self.assertEqual(
+                request.get_header("X-api-key"), "shelobs_hevy_web"
+            )
+            self.assertEqual(request.get_header("Authorization"), "Bearer token123")
+            return FakeResponse(pages[len(bodies) - 1])
+
+        result = sync.fetch_hevy_workouts("Bearer token123", opener=fake_opener)
+        self.assertEqual({w["id"] for w in result}, {"w1", "w2"})
+        self.assertEqual(bodies[0], {})
+        self.assertEqual(bodies[1], {"w1": "t1"})
+
+        def unauthorized(request, timeout=30):
+            raise urllib.error.HTTPError(request.full_url, 401, "Unauthorized", {}, None)
+
+        with self.assertRaises(sync.HevyAuthError):
+            sync.fetch_hevy_workouts("Bearer expired", opener=unauthorized)
+
+    def test_write_if_changed_ignores_timestamp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "reading.json"
+            self.assertTrue(sync.write_if_changed(path, {"sample": False, "title": "A"}, NOW))
+            self.assertFalse(
+                sync.write_if_changed(path, {"sample": False, "title": "A"}, NOW + timedelta(hours=1))
+            )
+            self.assertTrue(
+                sync.write_if_changed(path, {"sample": False, "title": "B"}, NOW + timedelta(hours=2))
+            )
+
+    def test_atomic_write_leaves_no_partial_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.json"
+            sync.atomic_write_json(path, {"ok": True})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"ok": True})
+            self.assertEqual(list(Path(tmp).iterdir()), [path])
+
+
+class HealthTests(unittest.TestCase):
+    def test_rounding(self):
+        self.assertEqual(update_health.round_steps(10482), 10500)
+        self.assertEqual(update_health.round_steps(10450), 10500)
+        self.assertEqual(update_health.round_steps(10449), 10400)
+        self.assertEqual(update_health.round_steps(8), 0)
+
+    def test_first_real_ping_replaces_sample_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            steps_path = data_dir / "steps.json"
+            steps_path.write_text(
+                json.dumps(
+                    {
+                        "sample": True,
+                        "today": 10482,
+                        "goal": 12000,
+                        "distance_km": 7.8,
+                        "week": [{"day": "M", "value": 1}],
+                        "updated_at": "2026-12-19T18:30:00+05:30",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            changed, _ = update_health.apply_health_payload(
+                {"steps": 10482, "date": "2026-12-19"}, data_dir, NOW, TZ
+            )
+            self.assertTrue(changed)
+            saved = json.loads(steps_path.read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            self.assertEqual(saved["today"], 10500)
+            self.assertEqual(saved["history"], {"2026-12-19": 10500})
+            self.assertEqual(saved["streak_days"], 1)
+            self.assertEqual(saved["vs_yesterday_pct"], 0)
+            self.assertEqual(saved["today_index"], 5)
+            self.assertEqual([d["value"] for d in saved["week"]], [0, 0, 0, 0, 0, 10500, 0])
+            self.assertNotIn("goal", saved)
+            self.assertNotIn("distance_km", saved)
+            self.assertEqual(saved["updated_at"], "2026-12-19T18:30:00+05:30")
+
+            # Same ping again is a no-op.
+            changed, message = update_health.apply_health_payload(
+                {"steps": "10,482", "date": "2026-12-19"}, data_dir, NOW, TZ
+            )
+            self.assertFalse(changed)
+            self.assertIn("unchanged", message)
+
+    def test_next_day_delta_and_streak(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            now = NOW
+            update_health.apply_health_payload({"steps": 10482}, data_dir, now, TZ)
+            nxt = now + timedelta(days=1)
+            changed, _ = update_health.apply_health_payload(
+                {"steps": 9000, "date": "2026-12-20"}, data_dir, nxt, TZ
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["today"], 9000)
+            self.assertEqual(saved["vs_yesterday_pct"], -14)
+            self.assertEqual(saved["streak_days"], 2)
+            self.assertEqual(saved["today_index"], 6)
+            self.assertEqual([d["value"] for d in saved["week"]], [0, 0, 0, 0, 0, 10500, 9000])
+            self.assertEqual(saved["updated_at"], nxt.isoformat(timespec="seconds"))
+
+    def test_missing_date_uses_local_today(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            # 20:00 UTC is already the next day in IST.
+            now = datetime(2026, 12, 19, 20, 0, tzinfo=timezone.utc)
+            changed, _ = update_health.apply_health_payload({"steps": 500}, data_dir, now, TZ)
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["history"], {"2026-12-20": 500})
+
+    def test_invalid_payloads_do_not_touch_data(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "steps.json"
+            path.write_text('{"sample": true, "today": 1}\n', encoding="utf-8")
+            before = path.read_bytes()
+            bad_payloads = [
+                None,
+                [],
+                {},
+                {"steps": -1},
+                {"steps": 200001},
+                {"steps": True},
+                {"steps": "abc"},
+                {"steps": float("nan")},
+                {"steps": 100, "date": "2026/12/19"},
+                {"steps": 100, "date": "2026-02-30"},
+                {"steps": 100, "date": "2027-01-01"},
+                {"steps": 100, "date": "2026-11-01"},
+            ]
+            for payload in bad_payloads:
+                changed, message = update_health.apply_health_payload(payload, data_dir, NOW, TZ)
+                self.assertFalse(changed, payload)
+                self.assertIn("ignored", message)
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_history_pruned_to_60_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            start = datetime(2026, 10, 1, 12, 0, tzinfo=TZ)
+            for i in range(61):
+                update_health.apply_health_payload(
+                    {"steps": 1000 + i * 100, "date": (start + timedelta(days=i)).date().isoformat()},
+                    data_dir,
+                    start + timedelta(days=i),
+                    TZ,
+                )
+            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["history"]), 60)
+            self.assertEqual(min(saved["history"]), "2026-10-02")
+            self.assertEqual(max(saved["history"]), "2026-11-30")
+
+    def test_cli_ignores_bad_json(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                update_health.main(["--payload", "{not json", "--data-dir", tmp]), 0
+            )
+            self.assertEqual(
+                update_health.main(["--payload", '{"steps": 1234}', "--data-dir", tmp, "--now", "2026-12-19T18:30:00+05:30"]),
+                0,
+            )
+            saved = json.loads((Path(tmp) / "steps.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["today"], 1200)
+
+
+class SaveHeadersTests(unittest.TestCase):
+    YT_CURL = (
+        "curl 'https://music.youtube.com/youtubei/v1/browse?alt=json' \\\n"
+        "  -H 'authorization: SAPISIDHASH 123_abc' \\\n"
+        "  -H 'cookie: SAPISID=abc; __Secure-3PSID=def' \\\n"
+        "  -H 'x-goog-authuser: 0' \\\n"
+        "  -H 'user-agent: Mozilla/5.0' \\\n"
+        "  -H 'content-length: 999' \\\n"
+        "  -H 'accept-encoding: gzip, br' \\\n"
+        "  --compressed"
+    )
+
+    def test_parse_ytmusic_curl(self):
+        headers = save_headers.extract_ytmusic_headers(self.YT_CURL)
+        self.assertEqual(headers["authorization"], "SAPISIDHASH 123_abc")
+        self.assertEqual(headers["cookie"], "SAPISID=abc; __Secure-3PSID=def")
+        self.assertEqual(headers["x-goog-authuser"], "0")
+        self.assertEqual(headers["user-agent"], "Mozilla/5.0")
+        self.assertNotIn("content-length", headers)
+        self.assertNotIn("accept-encoding", headers)
+
+    def test_ytmusic_raw_headers_and_validation(self):
+        raw = (
+            "authorization: SAPISIDHASH 1_x\n"
+            "cookie: SID=1\n"
+            "x-goog-authuser: 0\n"
+        )
+        headers = save_headers.extract_ytmusic_headers(raw)
+        self.assertEqual(headers["cookie"], "SID=1")
+        with self.assertRaises(ValueError):
+            save_headers.extract_ytmusic_headers("-H 'authorization: SAPISIDHASH 1_x'")
+        with self.assertRaises(ValueError):
+            save_headers.extract_ytmusic_headers("authorization: Bearer nope\ncookie: SID=1")
+        # ytmusicapi requires x-goog-authuser; default it when omitted.
+        headers = save_headers.extract_ytmusic_headers(
+            "authorization: SAPISIDHASH 1_x\ncookie: SID=1"
+        )
+        self.assertEqual(headers["x-goog-authuser"], "0")
+
+    def test_hevy_token_extraction(self):
+        curl = (
+            "curl 'https://api.hevyapp.com/user_workouts_paged' \\\n"
+            "  -H 'authorization: Bearer abc.def.ghi' \\\n"
+            "  -H 'x-api-key: shelobs_hevy_web'"
+        )
+        self.assertEqual(save_headers.extract_hevy_token(curl), "Bearer abc.def.ghi")
+        self.assertEqual(save_headers.extract_hevy_token("abc.def.ghi"), "Bearer abc.def.ghi")
+        self.assertEqual(
+            save_headers.extract_hevy_token("authorization: Bearer abc.def"),
+            "Bearer abc.def",
+        )
+        with self.assertRaises(ValueError):
+            save_headers.extract_hevy_token("curl 'https://example.com' -H 'cookie: x'")
+        with self.assertRaises(ValueError):
+            save_headers.extract_hevy_token("Bearer two words")
+        with self.assertRaises(ValueError):
+            save_headers.extract_hevy_token("Bearer null")
+
+    def test_write_private_permissions_and_cli(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg = Path(tmp) / "cfg"
+            target = cfg / "hevy_token.txt"
+            save_headers.write_private(target, "Bearer x\n")
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o700)
+
+            input_file = Path(tmp) / "curl.txt"
+            input_file.write_text(self.YT_CURL, encoding="utf-8")
+            code = save_headers.main(
+                ["ytmusic", "--file", str(input_file), "--config-dir", str(cfg)]
+            )
+            self.assertEqual(code, 0)
+            saved = json.loads((cfg / "ytmusic_headers.json").read_text(encoding="utf-8"))
+            self.assertIn("authorization", saved)
+            self.assertEqual(stat.S_IMODE((cfg / "ytmusic_headers.json").stat().st_mode), 0o600)
+            # Output must never echo secret values.
+            self.assertNotIn("SAPISIDHASH 123_abc", saved.get("cookie", ""))
+
+
+X_CURL_TEMPLATE = (
+    "curl 'https://x.com/i/api/graphql/AbC123/ContentPostListQuery?{query}' \\\n"
+    "  -H 'authorization: Bearer AAAA_SECRET' \\\n"
+    "  -H 'cookie: auth_token=TOKEN_SECRET; ct0=csrf123; lang=en' \\\n"
+    "  -H 'x-csrf-token: csrf123' \\\n"
+    "  -H 'x-twitter-auth-type: OAuth2Session' \\\n"
+    "  -H 'x-twitter-active-user: yes' \\\n"
+    "  -H 'x-twitter-client-language: en' \\\n"
+    "  -H 'user-agent: Mozilla/5.0' \\\n"
+    "  -H 'content-type: application/json' \\\n"
+    "  -H 'accept-encoding: gzip, deflate, br' \\\n"
+    "  --compressed"
+)
+
+
+def make_x_curl(variables=None, query=None):
+    if variables is not None:
+        query = urllib.parse.urlencode(
+            {"variables": json.dumps(variables), "features": json.dumps({"premium": True})}
+        )
+    return X_CURL_TEMPLATE.format(query=query or "")
+
+
+GOOD_X_CONFIG = {
+    "method": "GET",
+    "url": "https://x.com/i/api/graphql/AbC123/ContentPostListQuery",
+    "params": {"features": "{\"premium\":true}"},
+    "body": None,
+    "variables": {
+        "from_time": "2026-11-21T00:00:00.000Z",
+        "to_time": "2026-12-19T23:59:59.999Z",
+        "max_results": 1000,
+        "query_page_size": 100,
+    },
+    "headers": {
+        "authorization": "Bearer AAAA_SECRET",
+        "cookie": "auth_token=TOKEN_SECRET; ct0=csrf123",
+        "x-csrf-token": "csrf123",
+        "accept": "*/*",
+    },
+}
+
+
+class SiteAnalyticsTests(unittest.TestCase):
+    def _reports(self):
+        current = {"rows": [{"metricValues": [{"value": "2100"}, {"value": "900"}]}]}
+        previous = {"rows": [{"metricValues": [{"value": "1500"}, {"value": "600"}]}]}
+        daily = {
+            "rows": [
+                {"dimensionValues": [{"value": "20261218"}], "metricValues": [{"value": "120"}]},
+                {"dimensionValues": [{"value": "20261217"}], "metricValues": [{"value": "80"}]},
+                {"dimensionValues": [{"value": "20261217"}], "metricValues": [{"value": "20"}]},
+                {"dimensionValues": [{"value": "bad"}], "metricValues": [{"value": "99"}]},
+            ]
+        }
+        top = {
+            "rows": [
+                {
+                    "dimensionValues": [{"value": "/life/"}],
+                    "metricValues": [{"value": "420"}],
+                }
+            ]
+        }
+        return current, previous, daily, top
+
+    def test_summarize_ga4(self):
+        current, previous, daily, top = self._reports()
+        result = analytics_sync.summarize_ga4(current, previous, daily, top, NOW, TZ)
+        self.assertFalse(result["sample"])
+        self.assertEqual(result["site"], "sambharia.com")
+        self.assertEqual(result["period_days"], 28)
+        self.assertEqual(result["pageviews"], 2100)
+        self.assertEqual(result["visitors"], 900)
+        self.assertEqual(result["pageviews_delta_pct"], 40)
+        self.assertEqual(result["visitors_delta_pct"], 50)
+        self.assertEqual(result["top_page"], {"path": "/life/", "views": 420})
+        self.assertEqual(len(result["daily"]), 28)
+        # The 28-day chart ends yesterday and aligns with the GA4 report.
+        self.assertEqual(result["daily"][-1], {"date": "2026-12-18", "views": 120})
+        self.assertEqual(result["daily"][-2], {"date": "2026-12-17", "views": 100})
+        self.assertEqual(result["daily"][0]["date"], "2026-11-21")
+
+    def test_summarize_ga4_empty_and_zero_previous(self):
+        result = analytics_sync.summarize_ga4({}, {}, {}, {}, NOW, TZ)
+        self.assertEqual(result["pageviews"], 0)
+        self.assertEqual(result["visitors"], 0)
+        self.assertEqual(result["pageviews_delta_pct"], 0)
+        self.assertEqual(result["visitors_delta_pct"], 0)
+        self.assertIsNone(result["top_page"])
+        self.assertEqual(len(result["daily"]), 28)
+        self.assertTrue(all(day["views"] == 0 for day in result["daily"]))
+
+    def test_pct_delta(self):
+        self.assertEqual(analytics_sync._pct_delta(2100, 1500), 40)
+        self.assertEqual(analytics_sync._pct_delta(900, 1000), -10)
+        self.assertEqual(analytics_sync._pct_delta(100, 0), 0)
+        self.assertEqual(analytics_sync._pct_delta(0, 0), 0)
+
+    def _fake_opener(self, calls=None):
+        def opener(url, headers, body):
+            if calls is not None:
+                calls.append((url, headers, body))
+            self.assertEqual(headers["Authorization"], "Bearer tok")
+            dims = [d["name"] for d in body.get("dimensions", [])]
+            ranges = body["dateRanges"][0]
+            if dims == ["date"]:
+                return {
+                    "rows": [
+                        {
+                            "dimensionValues": [{"value": "20261218"}],
+                            "metricValues": [{"value": "120"}],
+                        }
+                    ]
+                }
+            if dims == ["pagePath"]:
+                return {
+                    "rows": [
+                        {
+                            "dimensionValues": [{"value": "/life/"}],
+                            "metricValues": [{"value": "420"}],
+                        }
+                    ]
+                }
+            if ranges["startDate"] == "56daysAgo":
+                return {"rows": [{"metricValues": [{"value": "1500"}, {"value": "600"}]}]}
+            return {"rows": [{"metricValues": [{"value": "2100"}, {"value": "900"}]}]}
+
+        return opener
+
+    def test_sync_analytics_writes_snapshot_and_caches_daily(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg_dir = tmp_path / "cfg"
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            (cfg_dir).mkdir()
+            key_path = cfg_dir / "ga4_service_account.json"
+            key_path.write_text("{}", encoding="utf-8")
+            config = {"ga4_property_id": "123456789"}
+            calls = []
+
+            changed = analytics_sync.sync_analytics(
+                config,
+                cfg_dir,
+                data_dir,
+                NOW,
+                TZ,
+                token_provider=lambda: "tok",
+                api_opener=self._fake_opener(calls),
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "site.json").read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            self.assertEqual(saved["pageviews"], 2100)
+            self.assertEqual(saved["visitors"], 900)
+            self.assertEqual(saved["top_page"]["path"], "/life/")
+            self.assertEqual(saved["updated_at"], "2026-12-19T18:30:00+05:30")
+            self.assertEqual(len(calls), 4)
+            self.assertIn("123456789", calls[0][0])
+            self.assertFalse((data_dir / "analytics.json").exists())
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                skipped = analytics_sync.sync_analytics(
+                    config,
+                    cfg_dir,
+                    data_dir,
+                    NOW,
+                    TZ,
+                    token_provider=lambda: self.fail("should skip before auth"),
+                    api_opener=lambda *a: self.fail("should skip before fetch"),
+                )
+            self.assertFalse(skipped)
+            self.assertTrue(any("already synced today" in m for m in logs.output))
+
+            # Force refetch with identical numbers: no rewrite, no churn.
+            before = (data_dir / "site.json").read_bytes()
+            unchanged = analytics_sync.sync_analytics(
+                config,
+                cfg_dir,
+                data_dir,
+                NOW,
+                TZ,
+                force=True,
+                token_provider=lambda: "tok",
+                api_opener=self._fake_opener(),
+            )
+            self.assertFalse(unchanged)
+            self.assertEqual((data_dir / "site.json").read_bytes(), before)
+
+    def test_sync_analytics_keeps_snapshot_on_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg_dir = tmp_path / "cfg"
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            cfg_dir.mkdir()
+            (cfg_dir / "ga4_service_account.json").write_text("{}", encoding="utf-8")
+            path = data_dir / "site.json"
+            path.write_text('{"sample": false, "pageviews": 7}\n', encoding="utf-8")
+            before = path.read_bytes()
+            config = {"ga4_property_id": "123456789"}
+
+            def denied(url, headers, body):
+                raise analytics_sync.AnalyticsError("HTTP 403 forbidden", status=403)
+
+            with self.assertLogs("life-sync", level="ERROR") as logs:
+                changed = analytics_sync.sync_analytics(
+                    config,
+                    cfg_dir,
+                    data_dir,
+                    NOW,
+                    TZ,
+                    force=True,
+                    token_provider=lambda: "tok",
+                    api_opener=denied,
+                )
+            self.assertFalse(changed)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue(any("STOP" in m for m in logs.output))
+
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                changed = analytics_sync.sync_analytics(
+                    config,
+                    cfg_dir,
+                    data_dir,
+                    NOW,
+                    TZ,
+                    force=True,
+                    token_provider=lambda: "tok",
+                    api_opener=lambda *a: (_ for _ in ()).throw(RuntimeError("boom")),
+                )
+            self.assertFalse(changed)
+            self.assertEqual(path.read_bytes(), before)
+
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                changed = analytics_sync.sync_analytics(
+                    config,
+                    cfg_dir,
+                    data_dir,
+                    NOW,
+                    TZ,
+                    force=True,
+                    token_provider=lambda: (_ for _ in ()).throw(RuntimeError("bad key")),
+                    api_opener=self._fake_opener(),
+                )
+            self.assertFalse(changed)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue(any("could not authenticate" in m for m in logs.output))
+
+    def test_sync_analytics_requires_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg_dir = tmp_path / "cfg"
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            cfg_dir.mkdir()
+            self.assertFalse(
+                analytics_sync.sync_analytics({}, cfg_dir, data_dir, NOW, TZ)
+            )
+            (cfg_dir / "ga4_service_account.json").write_text("{}", encoding="utf-8")
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                self.assertFalse(
+                    analytics_sync.sync_analytics(
+                        {"ga4_property_id": "G-NY98ZNQCHH"},
+                        cfg_dir,
+                        data_dir,
+                        NOW,
+                        TZ,
+                    )
+                )
+            self.assertTrue(any("numeric GA4 property id" in m for m in logs.output))
+            (cfg_dir / "ga4_service_account.json").unlink()
+            self.assertFalse(
+                analytics_sync.sync_analytics(
+                    {"ga4_property_id": "123456789"}, cfg_dir, data_dir, NOW, TZ
+                )
+            )
+
+
+class XAnalyticsTests(unittest.TestCase):
+    def _payload(self):
+        return {
+            "data": {
+                "viewer_v2": {
+                    "user_results": {
+                        "result": {
+                            "tweets_results": [
+                                {
+                                    "result": {
+                                        "__typename": "Tweet",
+                                        "rest_id": "100",
+                                        "legacy": {
+                                            "created_at": "Fri Dec 18 12:00:00 +0000 2026",
+                                            "full_text": "Hello world\nsecond line",
+                                            "favorite_count": 5,
+                                            "reply_count": 1,
+                                            "retweet_count": 2,
+                                            "bookmark_count": 3,
+                                        },
+                                        "organic_metrics_total": [
+                                            {"metric_type": "Impressions", "metric_value": 1200},
+                                            {"metric_type": "Engagements", "metric_value": 80},
+                                            {"metric_type": "Likes", "metric_value": 40},
+                                            {"metric_type": "Bookmark", "metric_value": 7},
+                                        ],
+                                    }
+                                },
+                                {
+                                    "result": {
+                                        "__typename": "TweetWithVisibilityResults",
+                                        "tweet": {
+                                            "__typename": "Tweet",
+                                            "rest_id": "101",
+                                            "legacy": {
+                                                "created_at": "Tue Nov 10 12:00:00 +0000 2026",
+                                                "full_text": "Previous window",
+                                            },
+                                            "organic_metrics_total": [
+                                                {"metric_type": "Impressions", "metric_value": "600"},
+                                                {"metric_type": "Engagements", "metric_value": "30"},
+                                            ],
+                                        },
+                                    }
+                                },
+                                {
+                                    "result": {
+                                        "__typename": "Tweet",
+                                        "rest_id": "102",
+                                        "legacy": {
+                                            "created_at": "Sun Nov 01 12:00:00 +0000 2026",
+                                            "full_text": "Too old",
+                                        },
+                                    }
+                                },
+                                {
+                                    "result": {
+                                        "__typename": "Tweet",
+                                        "rest_id": "103",
+                                        "legacy": {"full_text": "No date"},
+                                    }
+                                },
+                                {"result": {"__typename": "TweetTombstone"}},
+                            ]
+                        }
+                    }
+                }
+            }
+        }
+
+    def test_parse_current_content_page_schema(self):
+        payload = self._payload()
+        entries = payload["data"]["viewer_v2"]["user_results"]["result"]["tweets_results"]
+        tweet = entries[0]["result"]
+        tweet["details"] = {
+            "created_at_ms": int(datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc).timestamp() * 1000),
+            "full_text": tweet["legacy"]["full_text"],
+        }
+        del tweet["legacy"]
+        posts = analytics_sync.parse_x_posts(payload)
+        self.assertEqual(posts[0]["created_at"], datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc))
+        self.assertEqual(posts[0]["text"], "Hello world\nsecond line")
+        self.assertEqual(posts[0]["impressions"], 1200)
+
+    def test_parse_x_posts(self):
+        posts = analytics_sync.parse_x_posts(self._payload())
+        self.assertEqual([p["id"] for p in posts], ["100", "101", "102"])
+        first = posts[0]
+        self.assertEqual(first["impressions"], 1200)
+        self.assertEqual(first["engagements"], 80)
+        self.assertEqual(first["likes"], 40)
+        self.assertEqual(first["bookmarks"], 7)
+        self.assertEqual(first["retweets"], 2)  # legacy fallback
+        self.assertEqual(first["replies"], 1)
+        self.assertEqual(first["url"], "https://x.com/i/status/100")
+        self.assertEqual(first["created_at"], datetime(2026, 12, 18, 12, 0, tzinfo=timezone.utc))
+
+    def test_summarize_x_posts(self):
+        posts = analytics_sync.parse_x_posts(self._payload())
+        result = analytics_sync.summarize_x_posts(posts, NOW, TZ)
+        self.assertFalse(result["sample"])
+        self.assertEqual(result["handle"], "sambharia")
+        self.assertEqual(result["platform"], "X")
+        self.assertEqual(result["period_days"], 28)
+        self.assertEqual(result["posts"], 1)
+        self.assertEqual(result["impressions"], 1200)
+        self.assertEqual(result["impressions_delta_pct"], 100)
+        self.assertEqual(result["engagements"], 80)
+        self.assertEqual(result["engagements_delta_pct"], 167)
+        self.assertEqual(result["engagement_rate_pct"], 6.7)
+        self.assertEqual(
+            result["top_post"],
+            {
+                "text": "Hello world second line",
+                "url": "https://x.com/i/status/100",
+                "impressions": 1200,
+                "engagements": 80,
+            },
+        )
+        self.assertEqual(len(result["daily"]), 28)
+        self.assertEqual(result["daily"][-1]["date"], "2026-12-19")
+        self.assertEqual(result["daily"][-2], {"date": "2026-12-18", "views": 1200})
+
+    def test_summarize_x_posts_empty_and_clean_text(self):
+        self.assertIsNone(analytics_sync.summarize_x_posts([], NOW, TZ))
+        long_text = "a" * 200
+        self.assertEqual(len(analytics_sync._clean_post_text(long_text)), 160)
+        self.assertTrue(analytics_sync._clean_post_text(long_text).endswith("…"))
+
+    def test_validate_x_config(self):
+        current = dict(
+            GOOD_X_CONFIG,
+            url="https://api.x.com/graphql/Current123/contentPageQuery",
+        )
+        self.assertEqual(analytics_sync.validate_x_config(current)["url"], current["url"])
+        with self.assertRaises(ValueError):
+            analytics_sync.validate_x_config(dict(current, url="https://example.com/graphql/a/contentPageQuery"))
+        cfg = analytics_sync.validate_x_config(GOOD_X_CONFIG)
+        self.assertEqual(cfg["method"], "GET")
+        self.assertEqual(cfg["params"]["features"], "{\"premium\":true}")
+        self.assertIn("authorization", cfg["headers"])
+
+        for broken in [
+            None,
+            {},
+            dict(GOOD_X_CONFIG, url="http://x.com/i/api/graphql/a/ContentPostListQuery"),
+            dict(GOOD_X_CONFIG, headers={"authorization": "Bearer x", "cookie": "ct0=1"}),
+            dict(
+                GOOD_X_CONFIG,
+                headers={
+                    "authorization": "Bearer x",
+                    "cookie": "auth_token=a; lang=en",
+                    "x-csrf-token": "1",
+                },
+            ),
+            dict(GOOD_X_CONFIG, variables=["bad"]),
+        ]:
+            with self.assertRaises(ValueError):
+                analytics_sync.validate_x_config(broken)
+
+    def test_prepare_x_request_get_and_post(self):
+        url, method, headers, body = analytics_sync.prepare_x_request(GOOD_X_CONFIG, NOW)
+        self.assertEqual(method, "GET")
+        self.assertIsNone(body)
+        self.assertEqual(headers["x-csrf-token"], "csrf123")
+        self.assertEqual(headers["accept"], "*/*")
+        parts = urllib.parse.urlsplit(url)
+        self.assertEqual(parts.path, "/i/api/graphql/AbC123/ContentPostListQuery")
+        query = dict(urllib.parse.parse_qsl(parts.query))
+        self.assertIn("features", query)
+        variables = json.loads(query["variables"])
+        self.assertEqual(variables["from_time"], "2026-10-24T13:00:00.000Z")
+        self.assertEqual(variables["to_time"], "2026-12-19T13:00:00.000Z")
+        self.assertEqual(variables["max_results"], 1000)
+
+        cfg = dict(GOOD_X_CONFIG, method="POST", body={"features": "{}", "queryId": "q"})
+        cfg["variables"] = dict(GOOD_X_CONFIG["variables"], cursor="drop-me")
+        url, method, headers, body = analytics_sync.prepare_x_request(cfg, NOW)
+        self.assertEqual(method, "POST")
+        self.assertEqual(url, GOOD_X_CONFIG["url"])
+        sent = json.loads(body.decode("utf-8"))
+        self.assertEqual(sent["features"], "{}")
+        self.assertEqual(sent["queryId"], "q")
+        self.assertNotIn("cursor", sent["variables"])
+        self.assertEqual(sent["variables"]["from_time"], "2026-10-24T13:00:00.000Z")
+
+    def test_fetch_x_posts_and_errors(self):
+        seen = {}
+
+        def opener(request, timeout=30):
+            seen["url"] = request.full_url
+            seen["headers"] = {k.lower(): v for k, v in request.header_items()}
+            return io.BytesIO(json.dumps(self._payload()).encode("utf-8"))
+
+        posts = analytics_sync.fetch_x_posts(GOOD_X_CONFIG, NOW, opener=opener)
+        self.assertEqual(len(posts), 3)
+        self.assertIn("ContentPostListQuery", seen["url"])
+        self.assertEqual(seen["headers"]["x-csrf-token"], "csrf123")
+        self.assertEqual(seen["headers"]["authorization"], "Bearer AAAA_SECRET")
+
+        def status_error(code):
+            def opener(request, timeout=30):
+                raise urllib.error.HTTPError(request.full_url, code, "err", {}, None)
+
+            return opener
+
+        with self.assertRaises(analytics_sync.XAuthError):
+            analytics_sync.fetch_x_posts(GOOD_X_CONFIG, NOW, opener=status_error(401))
+        with self.assertRaises(analytics_sync.XAuthError):
+            analytics_sync.fetch_x_posts(GOOD_X_CONFIG, NOW, opener=status_error(403))
+        with self.assertRaises(analytics_sync.XQueryError):
+            analytics_sync.fetch_x_posts(GOOD_X_CONFIG, NOW, opener=status_error(404))
+        with self.assertRaises(analytics_sync.AnalyticsError):
+            analytics_sync.fetch_x_posts(GOOD_X_CONFIG, NOW, opener=status_error(429))
+
+        def graphql_error(errors):
+            def opener(request, timeout=30):
+                return io.BytesIO(json.dumps({"errors": errors}).encode("utf-8"))
+
+            return opener
+
+        with self.assertRaises(analytics_sync.XAuthError):
+            analytics_sync.fetch_x_posts(
+                GOOD_X_CONFIG, NOW, opener=graphql_error([{"message": "Authorization: denied"}])
+            )
+        with self.assertRaises(analytics_sync.XQueryError):
+            analytics_sync.fetch_x_posts(
+                GOOD_X_CONFIG, NOW, opener=graphql_error([{"message": "bad query"}])
+            )
+
+    def _post(self, post_id, created, impressions, engagements):
+        return {
+            "id": post_id,
+            "created_at": created,
+            "text": "Post " + post_id,
+            "url": f"https://x.com/i/status/{post_id}",
+            "impressions": impressions,
+            "engagements": engagements,
+            "likes": engagements // 2,
+            "retweets": 0,
+            "replies": 0,
+            "bookmarks": 0,
+        }
+
+    def test_sync_x_writes_snapshot_and_caches_daily(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            config_path = tmp_path / "x_analytics.json"
+            config_path.write_text(json.dumps(GOOD_X_CONFIG), encoding="utf-8")
+            posts = [
+                self._post("1", NOW - timedelta(days=1), 1000, 30),
+                self._post("2", NOW - timedelta(days=30), 500, 10),
+            ]
+            changed = analytics_sync.sync_x(
+                config_path, data_dir, NOW, TZ, fetcher=lambda cfg: posts
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "x.json").read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            self.assertEqual(saved["impressions"], 1000)
+            self.assertEqual(saved["engagements"], 30)
+            self.assertEqual(saved["posts"], 1)
+            self.assertEqual(saved["impressions_delta_pct"], 100)
+            self.assertEqual(saved["updated_at"], "2026-12-19T18:30:00+05:30")
+
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                skipped = analytics_sync.sync_x(
+                    config_path,
+                    data_dir,
+                    NOW,
+                    TZ,
+                    fetcher=lambda cfg: self.fail("should skip today"),
+                )
+            self.assertFalse(skipped)
+            self.assertTrue(any("already synced today" in m for m in logs.output))
+
+    def test_sync_x_keeps_snapshot_on_failures(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            path = data_dir / "x.json"
+            path.write_text('{"sample": false, "impressions": 5}\n', encoding="utf-8")
+            before = path.read_bytes()
+            config_path = tmp_path / "x_analytics.json"
+            config_path.write_text(json.dumps(GOOD_X_CONFIG), encoding="utf-8")
+
+            for exc, expected in [
+                (analytics_sync.XAuthError("HTTP 401"), "STOP"),
+                (analytics_sync.XQueryError("HTTP 404"), "STOP"),
+                (RuntimeError("network down"), "fetch failed"),
+            ]:
+                with self.assertLogs("life-sync", level="INFO") as logs:
+                    changed = analytics_sync.sync_x(
+                        config_path,
+                        data_dir,
+                        NOW,
+                        TZ,
+                        force=True,
+                        fetcher=lambda cfg, exc=exc: (_ for _ in ()).throw(exc),
+                    )
+                self.assertFalse(changed)
+                self.assertEqual(path.read_bytes(), before)
+                self.assertTrue(any(expected in m for m in logs.output))
+
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                self.assertFalse(
+                    analytics_sync.sync_x(
+                        config_path, data_dir, NOW, TZ, force=True, fetcher=lambda cfg: []
+                    )
+                )
+            self.assertTrue(any("no posts" in m for m in logs.output))
+            self.assertEqual(path.read_bytes(), before)
+
+            self.assertFalse(
+                analytics_sync.sync_x(
+                    tmp_path / "missing.json", data_dir, NOW, TZ, force=True
+                )
+            )
+
+            bad_path = tmp_path / "bad.json"
+            bad_path.write_text(json.dumps({"headers": []}), encoding="utf-8")
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                self.assertFalse(
+                    analytics_sync.sync_x(
+                        bad_path, data_dir, NOW, TZ, force=True, fetcher=lambda cfg: []
+                    )
+                )
+            self.assertTrue(any("keeping last snapshot" in m for m in logs.output))
+
+    def test_current_x_csv_date_format(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "x.csv"
+            path.write_text(
+                '"Post id","Date","Post text","Impressions"\n'
+                '"500","Fri, Dec 18, 2026","Hello","148"\n',
+                encoding="utf-8",
+            )
+            posts = analytics_sync.parse_x_csv(path, TZ)
+            self.assertEqual(len(posts), 1)
+            self.assertEqual(posts[0]["created_at"].astimezone(TZ).date().isoformat(), "2026-12-18")
+            self.assertEqual(posts[0]["impressions"], 148)
+
+    def test_parse_x_csv_and_import(self):
+        csv_text = (
+            '"Post id","Date","Time","Post text","Impressions","Likes","Engagements","Post link"\n'
+            '"500","2026-12-18","14:30","Hello, world","1,200","22","55","https://x.com/sambharia/status/500"\n'
+            '"501","Fri Nov 13 10:00:00 +0000 2026","","Previous","300","5","10",""\n'
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            csv_path = tmp_path / "x.csv"
+            csv_path.write_text(csv_text, encoding="utf-8")
+            posts = analytics_sync.parse_x_csv(csv_path, TZ)
+            self.assertEqual({p["id"] for p in posts}, {"500", "501"})
+            row = [p for p in posts if p["id"] == "500"][0]
+            self.assertEqual(row["impressions"], 1200)
+            self.assertEqual(row["engagements"], 55)
+            self.assertEqual(row["url"], "https://x.com/sambharia/status/500")
+            self.assertEqual(
+                row["created_at"], datetime(2026, 12, 18, 9, 0, tzinfo=timezone.utc)
+            )
+
+            data_dir = tmp_path / "data"
+            data_dir.mkdir()
+            self.assertTrue(analytics_sync.import_x_csv(csv_path, data_dir, NOW, TZ))
+            saved = json.loads((data_dir / "x.json").read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            # 501 is in the previous 28-day window, so only 500 is current.
+            self.assertEqual(saved["posts"], 1)
+            self.assertEqual(saved["impressions"], 1200)
+            self.assertEqual(saved["engagements"], 55)
+            self.assertEqual(saved["impressions_delta_pct"], 300)
+            self.assertEqual(saved["top_post"]["text"], "Hello, world")
+
+            empty = tmp_path / "empty.csv"
+            empty.write_text('"Post id","Date","Post text"\n"1","not a date","x"\n', encoding="utf-8")
+            with self.assertLogs("life-sync", level="ERROR") as logs:
+                self.assertFalse(analytics_sync.import_x_csv(empty, data_dir, NOW, TZ))
+            self.assertTrue(any("no usable rows" in m for m in logs.output))
+
+
+class XAndGA4HeaderTests(unittest.TestCase):
+    def test_extract_x_config_from_get_curl(self):
+        variables = {
+            "from_time": "2026-11-21T00:00:00.000Z",
+            "to_time": "2026-12-19T23:59:59.999Z",
+            "max_results": 1000,
+            "query_page_size": 100,
+        }
+        curl = make_x_curl(variables=variables)
+        config = save_headers.extract_x_config(curl)
+        self.assertEqual(config["method"], "GET")
+        self.assertEqual(
+            config["url"], "https://x.com/i/api/graphql/AbC123/ContentPostListQuery"
+        )
+        self.assertEqual(config["variables"]["from_time"], "2026-11-21T00:00:00.000Z")
+        self.assertIn("features", config["params"])
+        self.assertNotIn("variables", config["params"])
+        self.assertIsNone(config["body"])
+        self.assertEqual(
+            config["headers"]["cookie"], "auth_token=TOKEN_SECRET; ct0=csrf123; lang=en"
+        )
+        self.assertEqual(config["headers"]["authorization"], "Bearer AAAA_SECRET")
+        self.assertEqual(config["headers"]["x-csrf-token"], "csrf123")
+        self.assertIn("user-agent", config["headers"])
+        self.assertNotIn("accept-encoding", config["headers"])
+        validated = analytics_sync.validate_x_config(config)
+        self.assertEqual(validated["method"], "GET")
+
+    def test_extract_x_config_from_post_curl(self):
+        body = {
+            "variables": {
+                "from_time": "2026-11-21T00:00:00.000Z",
+                "to_time": "2026-12-19T23:59:59.999Z",
+                "max_results": 1000,
+            },
+            "features": {"premium": True},
+            "queryId": "AbC123",
+        }
+        curl = (
+            "curl 'https://x.com/i/api/graphql/AbC123/ContentPostListQuery' \\\n"
+            "  -X POST \\\n"
+            "  -H 'authorization: Bearer AAAA_SECRET' \\\n"
+            "  -H 'cookie: auth_token=TOKEN_SECRET; ct0=csrf123' \\\n"
+            "  -H 'x-csrf-token: csrf123' \\\n"
+            "  -H 'content-type: application/json' \\\n"
+            "  --data-raw '" + json.dumps(body) + "'"
+        )
+        config = save_headers.extract_x_config(curl)
+        self.assertEqual(config["method"], "POST")
+        self.assertEqual(config["body"]["features"], {"premium": True})
+        self.assertEqual(config["variables"]["max_results"], 1000)
+        self.assertEqual(analytics_sync.validate_x_config(config)["method"], "POST")
+
+    def test_extract_x_config_rejections(self):
+        variables = {"from_time": "2026-11-21T00:00:00.000Z", "to_time": "2026-12-19T23:59:59.999Z"}
+        good = make_x_curl(variables=variables)
+        with self.assertRaises(ValueError):
+            save_headers.extract_x_config("not a curl")
+        with self.assertRaises(ValueError):
+            save_headers.extract_x_config(good.replace("x-csrf-token: csrf123", "x-csrf-token: other"))
+        with self.assertRaises(ValueError):
+            save_headers.extract_x_config(
+                good.replace("auth_token=TOKEN_SECRET; ct0=csrf123", "ct0=csrf123")
+            )
+        with self.assertRaises(ValueError):
+            save_headers.extract_x_config(
+                good.replace("https://x.com/i/api/graphql/AbC123/ContentPostListQuery", "https://x.com/i/api/graphql/AbC123/OtherQuery")
+            )
+        with self.assertRaises(ValueError):
+            save_headers.extract_x_config(
+                make_x_curl(variables={"max_results": 1000})
+            )
+        with self.assertRaises(ValueError):
+            save_headers.extract_x_config(good.replace("Bearer AAAA_SECRET", "Basic abc"))
+
+    def test_ansi_c_quotes_and_parse_request(self):
+        curl = (
+            "curl $'https://x.com/i/api/graphql/AbC123/ContentPostListQuery?variables=%7B%7D' \\\n"
+            "  -H $'authorization: Bearer AAAA_SECRET' \\\n"
+            "  -H $'cookie: auth_token=T; ct0=c' \\\n"
+            "  -H $'x-csrf-token: c'\\\n"
+            "  --compressed"
+        )
+        parsed = save_headers.parse_curl_request(curl)
+        self.assertEqual(parsed["method"], "GET")
+        self.assertEqual(parsed["headers"]["x-csrf-token"], "c")
+        self.assertTrue(parsed["url"].startswith("https://x.com/"))
+
+    def test_x_cli_saves_private_config_without_echoing_secrets(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = tmp_path / "cfg"
+            input_file = tmp_path / "x_curl.txt"
+            input_file.write_text(
+                make_x_curl(
+                    variables={
+                        "from_time": "2026-11-21T00:00:00.000Z",
+                        "to_time": "2026-12-19T23:59:59.999Z",
+                    }
+                ),
+                encoding="utf-8",
+            )
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = save_headers.main(
+                    ["x", "--file", str(input_file), "--config-dir", str(cfg)]
+                )
+            self.assertEqual(code, 0)
+            target = cfg / "x_analytics.json"
+            self.assertTrue(target.is_file())
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+            self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o700)
+            saved = json.loads(target.read_text(encoding="utf-8"))
+            self.assertEqual(saved["url"], GOOD_X_CONFIG["url"])
+            self.assertNotIn("AAAA_SECRET", out.getvalue())
+            self.assertNotIn("TOKEN_SECRET", out.getvalue())
+
+            bad = tmp_path / "bad.txt"
+            bad.write_text("curl 'https://example.com'", encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(
+                    save_headers.main(
+                        ["x", "--file", str(bad), "--config-dir", str(cfg)]
+                    ),
+                    1,
+                )
+            self.assertIn("error:", err.getvalue())
+
+    def test_ga4_cli_saves_key_and_property_id(self):
+        account = {
+            "type": "service_account",
+            "client_email": "life-sync@example.iam.gserviceaccount.com",
+            "private_key": "-----BEGIN PRIVATE KEY-----\nSECRET_KEY\n-----END PRIVATE KEY-----\n",
+        }
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = tmp_path / "cfg"
+            cfg.mkdir()
+            existing = cfg / "config.json"
+            existing.write_text(
+                json.dumps({"auto_push": True, "timezone": "Asia/Kolkata"}),
+                encoding="utf-8",
+            )
+            key_file = tmp_path / "key.json"
+            key_file.write_text(json.dumps(account), encoding="utf-8")
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
+                code = save_headers.main(
+                    [
+                        "ga4",
+                        "--file",
+                        str(key_file),
+                        "--property-id",
+                        "123456789",
+                        "--config-dir",
+                        str(cfg),
+                    ]
+                )
+            self.assertEqual(code, 0)
+            self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o700)
+            saved_key = cfg / "ga4_service_account.json"
+            self.assertEqual(stat.S_IMODE(saved_key.stat().st_mode), 0o600)
+            saved_account = json.loads(saved_key.read_text(encoding="utf-8"))
+            self.assertEqual(saved_account["client_email"], account["client_email"])
+            config = json.loads(existing.read_text(encoding="utf-8"))
+            self.assertEqual(config["ga4_property_id"], "123456789")
+            self.assertTrue(config["auto_push"])
+            self.assertEqual(config["timezone"], "Asia/Kolkata")
+            self.assertEqual(stat.S_IMODE(existing.stat().st_mode), 0o600)
+            self.assertNotIn("SECRET_KEY", out.getvalue())
+
+            # Property id only (non-interactive stdin empty).
+            old_stdin = sys.stdin
+            sys.stdin = io.StringIO("")
+            try:
+                code = save_headers.main(
+                    ["ga4", "--property-id", "987654321", "--config-dir", str(cfg)]
+                )
+            finally:
+                sys.stdin = old_stdin
+            self.assertEqual(code, 0)
+            config = json.loads(existing.read_text(encoding="utf-8"))
+            self.assertEqual(config["ga4_property_id"], "987654321")
+            self.assertTrue(config["auto_push"])
+
+    def test_ga4_cli_rejects_bad_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_path = Path(tmp)
+            cfg = tmp_path / "cfg"
+            unknown = tmp_path / "unknown.json"
+            unknown.write_text(json.dumps({"type": "authorized_user"}), encoding="utf-8")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(
+                    save_headers.main(["ga4", "--file", str(unknown), "--config-dir", str(cfg)]),
+                    1,
+                )
+            self.assertIn("service account", err.getvalue())
+            self.assertFalse((cfg / "ga4_service_account.json").exists())
+
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(
+                    save_headers.main(
+                        ["ga4", "--property-id", "G-NY98ZNQCHH", "--config-dir", str(cfg)]
+                    ),
+                    1,
+                )
+            self.assertIn("numeric GA4 property id", err.getvalue())
+
+            err = io.StringIO()
+            old_stdin = sys.stdin
+            sys.stdin = io.StringIO("")
+            try:
+                with contextlib.redirect_stderr(err):
+                    self.assertEqual(
+                        save_headers.main(["ga4", "--config-dir", str(cfg)]),
+                        1,
+                    )
+            finally:
+                sys.stdin = old_stdin
+            self.assertIn("error:", err.getvalue())
+
+
+class PublicMediaAndGraphTests(unittest.TestCase):
+    def _track(self, video_id, title, artist, album):
+        def endpoint(watch=None, browse=None):
+            if watch:
+                return {"watchEndpoint": {"videoId": watch}}
+            return {"browseEndpoint": {"browseId": browse}}
+
+        return {
+            "musicResponsiveListItemRenderer": {
+                "flexColumns": [
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": title, "navigationEndpoint": endpoint(watch=video_id)}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": artist, "navigationEndpoint": endpoint(browse="UCartist")}]}}},
+                    {"musicResponsiveListItemFlexColumnRenderer": {"text": {"runs": [{"text": album, "navigationEndpoint": endpoint(browse="MPREalbum")}]}}},
+                ],
+                "thumbnail": {"musicThumbnailRenderer": {"thumbnail": {"thumbnails": [{"url": "https://img/small"}, {"url": "https://img/large"}]}}},
+            }
+        }
+
+    def _public_profile(self):
+        browse = {
+            "contents": {
+                "x": [
+                    {"musicShelfRenderer": {"title": {"runs": [{"text": "Songs on repeat"}]}, "contents": [self._track("vid1", "Song One", "Artist One", "Album One"), self._track("vid2", "Song Two", "Artist Two", "Album Two")]}},
+                    {"musicCarouselShelfRenderer": {
+                        "header": {"musicCarouselShelfBasicHeaderRenderer": {"title": {"runs": [{"text": "Artists on repeat"}]}}},
+                        "contents": [{"musicTwoRowItemRenderer": {"title": {"runs": [{"text": "Artist One", "navigationEndpoint": {"browseEndpoint": {"browseId": "UCartist"}}}]}, "subtitle": {"runs": [{"text": "45 minutes"}]}}}],
+                    }},
+                ]
+            }
+        }
+        # YouTube's response is hex-escaped JavaScript, not executable JSON.
+        escaped = "".join(f"\\x{ord(c):02x}" if c in '{}[]":/' else c for c in json.dumps(browse))
+        return "initialData.push({path: '\\/browse', params: JSON.parse('\\x7b\\x7d'), data: '" + escaped + "'});"
+
+    def test_public_profile_parser_and_sync(self):
+        payload = media_sync.summarize_public_profile(
+            media_sync.extract_ytmusic_browse(self._public_profile()), "UCchannel", "https://music.youtube.com/channel/UCchannel"
+        )
+        self.assertFalse(payload["sample"])
+        self.assertEqual(payload["source"], "public_profile")
+        self.assertEqual(payload["history_kind"], "on_repeat")
+        self.assertEqual(payload["title"], "Song One")
+        self.assertEqual(payload["url"], "https://music.youtube.com/watch?v=vid1")
+        self.assertEqual(payload["artist_url"], "https://music.youtube.com/browse/UCartist")
+        self.assertEqual(payload["album_url"], "https://music.youtube.com/browse/MPREalbum")
+        self.assertEqual(payload["art_url"], "https://img/large")
+        self.assertEqual(payload["recent"][0]["url"], "https://music.youtube.com/watch?v=vid2")
+        self.assertEqual(payload["artists_on_repeat"][0]["name"], "Artist One")
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            self.assertTrue(media_sync.sync_public_listening(
+                {"youtube_music_channel_url": "https://music.youtube.com/channel/UCchannel"},
+                data_dir,
+                NOW,
+                opener=lambda request, timeout=30: io.BytesIO(self._public_profile().encode()),
+            ))
+            self.assertEqual(json.loads((data_dir / "music.json").read_text())["title"], "Song One")
+
+    def test_public_profile_empty_fails_closed(self):
+        with self.assertRaises(ValueError):
+            media_sync.extract_ytmusic_browse("<html>no response</html>")
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "music.json"
+            path.write_text('{"sample":false,"title":"keep"}\n')
+            self.assertFalse(media_sync.sync_public_listening(
+                {"youtube_music_channel_url": "https://music.youtube.com/channel/UC"},
+                Path(tmp), NOW,
+                opener=lambda request, timeout=30: io.BytesIO(b"bad"),
+            ))
+            self.assertEqual(json.loads(path.read_text())["title"], "keep")
+
+    def _epub(self, root, expanded=False):
+        book = root / "book.epub"
+        if book.exists():
+            if book.is_dir():
+                import shutil
+                shutil.rmtree(book)
+            else:
+                book.unlink()
+        container = b'<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'
+        opf = '<package><metadata><meta name="cover" content="cover-image" /></metadata><manifest><item id="cover-image" href="Images/cover.jpg" media-type="image/jpeg"/></manifest></package>'
+        cover = b"real-cover-bytes"
+        if expanded:
+            (book / "META-INF").mkdir(parents=True)
+            (book / "OEBPS/Images").mkdir(parents=True)
+            (book / "META-INF/container.xml").write_bytes(container)
+            (book / "OEBPS/content.opf").write_text(opf)
+            (book / "OEBPS/Images/cover.jpg").write_bytes(cover)
+        else:
+            with zipfile.ZipFile(book, "w") as archive:
+                archive.writestr("META-INF/container.xml", container)
+                archive.writestr("OEBPS/content.opf", opf)
+                archive.writestr("OEBPS/Images/cover.jpg", cover)
+        return book
+
+    def test_real_epub_cover_zip_and_expanded(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            for expanded in (False, True):
+                cover = media_sync.extract_epub_cover(self._epub(root, expanded))
+                self.assertEqual(cover, (b"real-cover-bytes", "image/jpeg"))
+            payload = {"title": "Book"}
+            rows = [{"title": "Book", "path": str(root / "book.epub")}]
+            self.assertTrue(media_sync.sync_reading_cover(rows, payload, root))
+            self.assertEqual(payload["cover_url"], "/assets/images/life/book-cover.jpg")
+            self.assertEqual((root / "assets/images/life/book-cover.jpg").read_bytes(), b"real-cover-bytes")
+            self.assertFalse(media_sync.sync_reading_cover(rows, payload, root))
+
+    def _contributions_html(self, count=365):
+        cells = []
+        tips = []
+        for index in range(count):
+            cells.append(f'<td class="ContributionCalendar-day" data-date="2026-01-01" id="day-{index}" data-level="{index % 5}">')
+            label = "No contributions on January 1st." if index % 5 == 0 else f"{index % 5} contributions on January 1st."
+            tips.append(f'<tool-tip data-direction="n" for="day-{index}">{label}</tool-tip>')
+        return "".join(cells + tips)
+
+    def test_contribution_graph_parser_and_sync(self):
+        def opener(request, timeout=30):
+            return io.BytesIO(self._contributions_html().encode())
+
+        graph = media_sync.fetch_contribution_graph("sambharia", opener=opener)
+        self.assertEqual(len(graph["days"]), 365)
+        self.assertEqual(graph["total"], sum(i % 5 for i in range(365)))
+        self.assertEqual(graph["days"][0]["count"], 0)
+        self.assertEqual(graph["days"][0]["label"], "No contributions on January 1st.")
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertTrue(media_sync.sync_shipping_graph({}, Path(tmp), NOW, opener=opener))
+            saved = json.loads((Path(tmp) / "contributions.json").read_text())
+            self.assertEqual(len(saved["days"]), 365)
+            self.assertNotIn("id", saved["days"][0])
+
+
+class RepoIntegrationTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def test_workflow_handles_life_health_dispatch(self):
+        text = (self.ROOT / ".github/workflows/jekyll.yml").read_text(encoding="utf-8")
+        for needle in [
+            "repository_dispatch:",
+            "types: [life-health]",
+            "update_health.py",
+            "_data/life/steps.json",
+            "contents: write",
+            "git push",
+        ]:
+            self.assertIn(needle, text)
+
+    def test_life_page_has_cards_and_requested_removals(self):
+        text = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        for cls in [
+            "tile--steps",
+            "tile--music",
+            "tile--lifting",
+            "tile--reading",
+            "tile--shipping",
+            "tile--x",
+            "tile--site",
+            "tile--places",
+        ]:
+            self.assertIn(cls, text)
+        for removed in [
+            "life-kicker",
+            "life-lede",
+            "12,000 daily goal",
+            "life-note",
+            "Back to the garden",
+            "LIFE DASHBOARD SAMPLE DATA",
+        ]:
+            self.assertNotIn(removed, text)
+
+    def test_public_data_files_are_aggregated_and_not_samples_only(self):
+        data_dir = self.ROOT / "_data/life"
+        for name in [
+            "steps.json",
+            "music.json",
+            "lifting.json",
+            "reading.json",
+            "x.json",
+            "site.json",
+        ]:
+            payload = json.loads((data_dir / name).read_text(encoding="utf-8"))
+            self.assertIsInstance(payload, dict)
+            self.assertIn("sample", payload)
+            serialized = json.dumps(payload).lower()
+            for secret in ["authorization", "cookie", "password", "token", "private_key"]:
+                self.assertNotIn(secret, serialized)
+        x = json.loads((data_dir / "x.json").read_text(encoding="utf-8"))
+        site = json.loads((data_dir / "site.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(x["daily"]), 28)
+        self.assertEqual(len(site["daily"]), 28)
+        self.assertEqual(sum(d["views"] for d in x["daily"]), x["impressions"])
+        self.assertEqual(sum(d["views"] for d in site["daily"]), site["pageviews"])
+
+    def test_new_dashboard_interactions_and_public_sources(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        for needle in [
+            "contribution-graph",
+            "data-tooltip=",
+            "music-play",
+            "recent-track-link",
+            "life.music.artist_url",
+            "life.music.album_url",
+            "life.reading.cover_url",
+        ]:
+            self.assertIn(needle, page)
+        js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8")
+        for needle in ["renderContributions", "itunes.apple.com/search", "stopPreview", "life-tooltip"]:
+            self.assertIn(needle, js)
+        music = json.loads((self.ROOT / "_data/life/music.json").read_text())
+        reading = json.loads((self.ROOT / "_data/life/reading.json").read_text())
+        graph = json.loads((self.ROOT / "_data/life/contributions.json").read_text())
+        self.assertEqual(music["history_kind"], "on_repeat")
+        self.assertFalse(music["sample"])
+        self.assertTrue(music["art_url"])
+        self.assertTrue(all(track["url"] for track in music["recent"]))
+        self.assertFalse(reading["sample"])
+        self.assertTrue(reading["cover_url"].startswith("/assets/images/life/"))
+        self.assertFalse(graph["sample"])
+        self.assertGreaterEqual(len(graph["days"]), 365)
+        self.assertTrue((self.ROOT / reading["cover_url"].lstrip("/")).is_file())
+
+    def test_setup_assets_exist(self):
+        root = self.ROOT
+        for rel in [
+            "scripts/life-sync/sync.py",
+            "scripts/life-sync/update_health.py",
+            "scripts/life-sync/save_headers.py",
+            "scripts/life-sync/install.sh",
+            "scripts/life-sync/uninstall.sh",
+            "scripts/life-sync/com.sambharia.life-sync.plist.template",
+            "scripts/life-sync/requirements.txt",
+            "scripts/life-sync/test_sync.py",
+            "docs/LIFE_SETUP.md",
+        ]:
+            self.assertTrue((root / rel).is_file(), rel)
+        reqs = (root / "scripts/life-sync/requirements.txt").read_text(encoding="utf-8")
+        self.assertIn("ytmusicapi", reqs)
+        self.assertIn("google-auth", reqs)
+        gitignore = (root / ".gitignore").read_text(encoding="utf-8")
+        self.assertIn("__pycache__/", gitignore)
+        self.assertIn(".obsidian/", gitignore)
+        setup = (root / "docs/LIFE_SETUP.md").read_text(encoding="utf-8")
+        for needle in ["save_headers.py x", "save_headers.py ga4", "repository_dispatch", "life-health", "Bike"]:
+            self.assertIn(needle, setup)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

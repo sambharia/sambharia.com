@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="en">
+  {% include head.html %}
+  <body class="life-body">
+    <div class="life-shell">
+      <nav>{% include nav.html %}</nav>
+      <main class="life-main">{{ content }}</main>
+      <footer>{% include footer.html %}</footer>
+    </div>
+    <script id="life-data" type="application/json">{{ site.data.life | jsonify }}</script>
+    <script src="{{ site.baseurl }}/assets/js/life.js" defer></script>
+  </body>
+</html>

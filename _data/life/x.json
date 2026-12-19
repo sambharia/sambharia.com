@@ -1,0 +1,137 @@
+{
+  "sample": false,
+  "handle": "sambharia",
+  "platform": "X",
+  "period_days": 28,
+  "posts": 37,
+  "impressions": 8142,
+  "engagements": 816,
+  "impressions_delta_pct": -83,
+  "engagements_delta_pct": -69,
+  "engagement_rate_pct": 10.0,
+  "likes": 170,
+  "retweets": 0,
+  "replies": 20,
+  "bookmarks": 9,
+  "top_post": {
+    "text": "こんにちは i’ve arrived in japan https://t.co/IGIc5JREVe",
+    "url": "https://x.com/i/status/2127352413749428699",
+    "impressions": 2315,
+    "engagements": 464
+  },
+  "daily": [
+    {
+      "date": "2026-11-22",
+      "views": 0
+    },
+    {
+      "date": "2026-11-23",
+      "views": 482
+    },
+    {
+      "date": "2026-11-24",
+      "views": 212
+    },
+    {
+      "date": "2026-11-25",
+      "views": 0
+    },
+    {
+      "date": "2026-11-26",
+      "views": 0
+    },
+    {
+      "date": "2026-11-27",
+      "views": 0
+    },
+    {
+      "date": "2026-11-28",
+      "views": 697
+    },
+    {
+      "date": "2026-11-29",
+      "views": 0
+    },
+    {
+      "date": "2026-11-30",
+      "views": 2891
+    },
+    {
+      "date": "2026-12-01",
+      "views": 38
+    },
+    {
+      "date": "2026-12-02",
+      "views": 673
+    },
+    {
+      "date": "2026-12-03",
+      "views": 221
+    },
+    {
+      "date": "2026-12-04",
+      "views": 604
+    },
+    {
+      "date": "2026-12-05",
+      "views": 0
+    },
+    {
+      "date": "2026-12-06",
+      "views": 347
+    },
+    {
+      "date": "2026-12-07",
+      "views": 0
+    },
+    {
+      "date": "2026-12-08",
+      "views": 0
+    },
+    {
+      "date": "2026-12-09",
+      "views": 0
+    },
+    {
+      "date": "2026-12-10",
+      "views": 0
+    },
+    {
+      "date": "2026-12-11",
+      "views": 109
+    },
+    {
+      "date": "2026-12-12",
+      "views": 0
+    },
+    {
+      "date": "2026-12-13",
+      "views": 172
+    },
+    {
+      "date": "2026-12-14",
+      "views": 0
+    },
+    {
+      "date": "2026-12-15",
+      "views": 112
+    },
+    {
+      "date": "2026-12-16",
+      "views": 0
+    },
+    {
+      "date": "2026-12-17",
+      "views": 921
+    },
+    {
+      "date": "2026-12-18",
+      "views": 663
+    },
+    {
+      "date": "2026-12-19",
+      "views": 0
+    }
+  ],
+  "updated_at": "2026-12-19T17:42:28+05:30"
+}

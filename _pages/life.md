@@ -1,0 +1,314 @@
+---
+layout: life
+title: Life, lately
+id: life
+permalink: /life/
+description: "A small window into Siddharth's days — steps, lifting, reading, listening, shipping, and the places he's been."
+---
+
+{% assign life = site.data.life %}
+{% assign reading_pct = life.reading.progress_pct %}
+{% assign places_count = life.places.countries | size %}
+{% assign steps_peak = life.steps.week | map: "value" | sort | last %}
+{% if steps_peak == nil or steps_peak == 0 %}{% assign steps_peak = 1 %}{% endif %}
+{% assign lifting_peak = life.lifting.week | map: "value" | sort | last %}
+{% if lifting_peak == nil or lifting_peak == 0 %}{% assign lifting_peak = 1 %}{% endif %}
+{% assign x_peak = life.x.daily | map: "views" | sort | last %}
+{% if x_peak == nil or x_peak == 0 %}{% assign x_peak = 1 %}{% endif %}
+{% assign site_peak = life.site.daily | map: "views" | sort | last %}
+{% if site_peak == nil or site_peak == 0 %}{% assign site_peak = 1 %}{% endif %}
+
+<div class="life-head">
+  <div class="life-head-bar">
+    <span class="life-updated">Snapshot &middot; {{ site.time | date: "%b %-d, %Y" }}</span>
+    <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Dark mode">
+      <span class="theme-track" aria-hidden="true">
+        <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+          <circle cx="12" cy="12" r="4"></circle>
+          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+        </svg>
+        <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path>
+        </svg>
+        <span class="theme-knob"></span>
+      </span>
+    </button>
+  </div>
+  <h1 class="life-title">Life, lately.</h1>
+</div>
+
+<div class="bento" id="life-grid">
+
+  <article class="tile tile--steps">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16c0-1.1.9-2 2-2h1.5a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2ZM14.5 8c0-1.1.9-2 2-2H18a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-1.5a2 2 0 0 1-2-2V8Z"></path><path d="M6.5 14V9.5M12 11v3M17.5 16v-4.5"></path></svg>
+        Steps
+      </h2>
+      <span class="tile-chip {% if life.steps.vs_yesterday_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
+        {% if life.steps.vs_yesterday_pct > 0 %}+{% endif %}{{ life.steps.vs_yesterday_pct }}% vs yesterday
+      </span>
+    </header>
+    <span class="big-number big-number--xl" data-format="number">{{ life.steps.today }}</span><span class="unit">steps today</span>
+    <div class="bar-chart bar-chart--steps" role="img" aria-label="Steps over this week">
+      {% for day in life.steps.week %}
+        {% assign h = day.value | times: 100.0 | divided_by: steps_peak | round %}
+        <div class="bar-col{% if forloop.index0 == life.steps.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}" title="{{ day.value }} steps on {{ day.day }}" data-tooltip="{{ day.value }} steps on {{ day.day }}">
+          <div class="bar-track">
+            <span class="bar-fill" style="height: {{ h }}%;"></span>
+          </div>
+          <span class="bar-label">{{ day.day }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="tile-foot steps-foot">
+      {% if life.steps.distance_km %}<span><strong>{{ life.steps.distance_km }}</strong> km</span>{% endif %}
+      {% if life.steps.active_minutes %}<span><strong>{{ life.steps.active_minutes }}</strong> active min</span>{% endif %}
+      <span><strong>{{ life.steps.streak_days }}</strong>-day streak</span>
+    </div>
+  </article>
+
+  <article class="tile tile--music" id="music-card" style="--art-a: {{ life.music.art_from | default: '#ff9966' }}; --art-b: {{ life.music.art_to | default: '#5b3df5' }};">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>
+        Listening
+      </h2>
+      <a class="now-playing music-source-link" id="music-status" href="{{ life.music.channel_url | default: 'https://music.youtube.com' }}" target="_blank" rel="noopener">
+        <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span id="music-status-text">{% if life.music.history_kind == 'on_repeat' %}On repeat · YouTube Music{% else %}{% if life.music.is_playing %}Now playing · YouTube Music{% else %}Last played · YouTube Music{% endif %}{% endif %}</span>
+      </a>
+    </header>
+    <div class="music-main">
+      <div class="album-art">
+        <div class="vinyl" aria-hidden="true"><span class="vinyl-label"></span></div>
+        <button class="album-sleeve music-play{% unless life.music.art_url and life.music.art_url != '' %} album-sleeve--empty{% endunless %}" type="button" data-video-id="{{ life.music.video_id }}" aria-label="Play preview of {{ life.music.title | escape }}" aria-pressed="false" title="Play / pause preview">
+          {% if life.music.art_url and life.music.art_url != '' %}<img class="album-cover" src="{{ life.music.art_url }}" alt="Album artwork for {{ life.music.title | escape }}" loading="lazy">{% else %}<span class="album-glyph" aria-hidden="true">&#9835;</span>{% endif %}
+          <span class="music-play-icon" aria-hidden="true"><svg class="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"></path></svg><svg class="icon-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM14 5h4v14h-4z"></path></svg></span>
+        </button>
+      </div>
+      <div class="music-info">
+        <h3 class="music-title" id="music-title"><a class="music-title-link" href="{{ life.music.url }}" target="_blank" rel="noopener">{{ life.music.title }}</a></h3>
+        <p class="music-artist" id="music-artist">{% if life.music.artist_url %}<a class="music-part-link" href="{{ life.music.artist_url }}" target="_blank" rel="noopener">{{ life.music.artist }}</a>{% else %}{{ life.music.artist }}{% endif %}{% if life.music.album %} <span>&middot;</span> {% if life.music.album_url %}<a class="music-part-link" href="{{ life.music.album_url }}" target="_blank" rel="noopener">{{ life.music.album }}</a>{% else %}{{ life.music.album }}{% endif %}{% endif %}</p>
+        <p class="music-meta">
+          {% if life.music.duration %}<span>{{ life.music.duration }}</span>{% endif %}
+          <span>30-sec preview · no autoplay</span>
+        </p>
+        <a class="music-link" id="music-link" href="{{ life.music.url }}" target="_blank" rel="noopener">Open full track <span aria-hidden="true">&#8599;</span></a>
+      </div>
+    </div>
+    <div class="recent">
+      <p class="mini-label">{% if life.music.history_kind == 'on_repeat' %}Songs on repeat{% else %}Recently played{% endif %}</p>
+      <ol class="recent-list" id="recent-list">
+        {% for track in life.music.recent %}
+          <li>
+            <a class="recent-track-link" href="{{ track.url | default: life.music.channel_url }}" target="_blank" rel="noopener"{% if track.url %} title="Open {{ track.title | escape }} on YouTube Music"{% endif %}>
+              <span class="recent-title">{{ track.title }}</span>
+              <span class="recent-artist">{{ track.artist }}</span>
+              <span class="recent-time">{{ track.duration }}</span>
+            </a>
+          </li>
+        {% endfor %}
+      </ol>
+    </div>
+  </article>
+
+  <article class="tile tile--lifting">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5v11M3.5 9v5M17.5 6.5v11M20.5 9v5M6.5 12h11"></path><path d="M1.5 10.5v2M22.5 10.5v2"></path></svg>
+        Lifting
+      </h2>
+      <span class="tile-chip {% if life.lifting.volume_delta_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
+        {% if life.lifting.volume_delta_pct > 0 %}+{% endif %}{{ life.lifting.volume_delta_pct }}% vs last week
+      </span>
+    </header>
+    <div class="lifting-main">
+      <div>
+        <span class="big-number" data-format="number">{{ life.lifting.volume_week_kg }}</span><span class="unit">kg</span>
+        <p class="tile-sub">lifted this week</p>
+      </div>
+      <div class="sessions" aria-label="{{ life.lifting.sessions_week }} of {{ life.lifting.sessions_target }} sessions">
+        <div class="session-dots" aria-hidden="true">
+          {% for i in (1..life.lifting.sessions_target) %}
+            <span class="session-dot{% if i <= life.lifting.sessions_week %} is-filled{% endif %}"></span>
+          {% endfor %}
+        </div>
+        <span class="session-caption">{{ life.lifting.sessions_week }}/{{ life.lifting.sessions_target }} sessions</span>
+      </div>
+    </div>
+    <div class="bar-chart bar-chart--lifting" role="img" aria-label="Weight lifted per day this week">
+      {% for day in life.lifting.week %}
+        {% assign h = day.value | times: 100.0 | divided_by: lifting_peak | round %}
+        <div class="bar-col{% if forloop.index0 == life.lifting.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}" title="{{ day.value }} kg lifted on {{ day.day }}" data-tooltip="{{ day.value }} kg lifted on {{ day.day }}">
+          <div class="bar-track">
+            <span class="bar-fill" style="height: {{ h }}%;"></span>
+          </div>
+          <span class="bar-label">{{ day.day }}</span>
+        </div>
+      {% endfor %}
+    </div>
+    <div class="tile-foot lifting-foot">
+      <span><strong>{{ life.lifting.last_workout.name }}</strong> &middot; {{ life.lifting.last_workout.date }} &middot; {{ life.lifting.last_workout.duration_min }} min</span>
+      <span class="pr-badge">PR {{ life.lifting.personal_best.exercise }} {{ life.lifting.personal_best.weight_kg }}kg &times; {{ life.lifting.personal_best.reps }}</span>
+    </div>
+  </article>
+
+  <article class="tile tile--reading">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"></path></svg>
+        Reading
+      </h2>
+      <span class="tile-chip chip-soft">
+        {% if life.reading.books_finished_year and life.reading.books_finished_year > 0 %}
+          {{ life.reading.books_finished_year }} finished this year
+        {% else %}
+          Apple Books
+        {% endif %}
+      </span>
+    </header>
+    <div class="book-row">
+      <div class="book-cover{% if life.reading.cover_url %} has-cover{% endif %}">
+        {% if life.reading.cover_url %}<img src="{{ life.reading.cover_url | relative_url }}" alt="Cover of {{ life.reading.title | escape }}" loading="lazy">{% else %}<span class="book-cover-mark" aria-hidden="true"></span><span class="book-cover-ribbon" aria-hidden="true"></span>{% endif %}
+      </div>
+      <div class="book-meta">
+        <h3 class="book-title">{{ life.reading.title }}</h3>
+        <p class="book-author">{{ life.reading.author }}</p>
+      </div>
+    </div>
+    <div class="progress-line">
+      <div class="progress-bar"><span style="width: {{ reading_pct }}%;"></span></div>
+      <div class="progress-caption">
+        <span>{% if life.reading.current_page and life.reading.total_pages %}Page {{ life.reading.current_page }} of {{ life.reading.total_pages }}{% else %}In progress{% endif %}</span>
+        <span>{{ reading_pct | round: 1 }}%</span>
+      </div>
+    </div>
+    <div class="tile-foot">
+      {% if life.reading.last_opened %}Last opened <strong>{{ life.reading.last_opened | date: "%b %-d" }}</strong>{% else %}Synced from Apple Books{% endif %}
+    </div>
+  </article>
+
+  <article class="tile tile--shipping">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"></path></svg>
+        Shipping
+      </h2>
+      <a class="tile-chip chip-link" href="https://github.com/{{ life.shipping.github_username }}" target="_blank" rel="noopener">@{{ life.shipping.github_username }}</a>
+    </header>
+    <div class="shipping-main">
+      <span class="big-number big-number--md" data-shipping="events" data-format="number">{{ life.shipping.events_this_week }}</span>
+      <span class="unit">public events this week</span>
+    </div>
+    <div class="contribution-wrap">
+      <div class="contribution-graph" id="contribution-graph" role="img" aria-label="GitHub contributions over the last year"></div>
+      <div class="contribution-caption"><span>last year</span><span id="contribution-total"></span></div>
+    </div>
+    <div class="shipping-latest">
+      <div class="shipping-latest-head">
+        <span class="mini-label">Latest</span>
+        <span class="shipping-repo" data-shipping="repo">{{ life.shipping.latest_repo }}</span>
+        <span class="shipping-repos" data-shipping="repos">{{ life.shipping.repos_touched }} repos</span>
+      </div>
+      <p class="shipping-msg" data-shipping="message">{{ life.shipping.latest_message }}</p>
+    </div>
+  </article>
+
+  <article class="tile tile--x">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 4l16 16M20 4L4 20"></path></svg>
+        X
+      </h2>
+      <a class="tile-chip chip-link" href="https://x.com/{{ life.x.handle }}" target="_blank" rel="noopener">@{{ life.x.handle }}</a>
+    </header>
+    <div class="analytics-main">
+      <span class="big-number big-number--md" data-format="number">{{ life.x.impressions }}</span>
+      <span class="unit">impressions &middot; {{ life.x.period_days }}d</span>
+      <span class="tile-chip analytics-delta {% if life.x.impressions_delta_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
+        {% if life.x.impressions_delta_pct > 0 %}+{% endif %}{{ life.x.impressions_delta_pct }}% vs prev
+      </span>
+    </div>
+    <div class="spark-chart" role="img" aria-label="Impressions on X posts published per day over the last {{ life.x.period_days }} days">
+      {% for day in life.x.daily %}
+        {% assign h = day.views | times: 100.0 | divided_by: x_peak | round %}
+        <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" title="{{ day.date }} · {{ day.views }} impressions" data-tooltip="{{ day.date }} · {{ day.views }} impressions"></span>
+      {% endfor %}
+    </div>
+    <div class="analytics-stats">
+      <span><strong data-format="number">{{ life.x.engagements }}</strong> engagements</span>
+      <span><strong>{{ life.x.engagement_rate_pct }}%</strong> rate</span>
+      <span><strong data-format="number">{{ life.x.posts }}</strong> posts</span>
+    </div>
+    {% if life.x.top_post and life.x.top_post.text and life.x.top_post.text != '' %}
+    <div class="tile-foot analytics-top">
+      <span class="mini-label">Top post</span>
+      <span class="analytics-top-text">{{ life.x.top_post.text }}</span>
+      <span class="analytics-top-metric">{{ life.x.top_post.impressions }} impr.</span>
+    </div>
+    {% endif %}
+  </article>
+
+  <article class="tile tile--site">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z"></path></svg>
+        Site
+      </h2>
+      <a class="tile-chip chip-link" href="https://sambharia.com" target="_blank" rel="noopener">{{ life.site.site }}</a>
+    </header>
+    <div class="analytics-main">
+      <span class="big-number big-number--md" data-format="number">{{ life.site.pageviews }}</span>
+      <span class="unit">pageviews &middot; {{ life.site.period_days }}d</span>
+      <span class="tile-chip analytics-delta {% if life.site.pageviews_delta_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
+        {% if life.site.pageviews_delta_pct > 0 %}+{% endif %}{{ life.site.pageviews_delta_pct }}% vs prev
+      </span>
+    </div>
+    <div class="spark-chart" role="img" aria-label="sambharia.com pageviews per day over the last {{ life.site.period_days }} days">
+      {% for day in life.site.daily %}
+        {% assign h = day.views | times: 100.0 | divided_by: site_peak | round %}
+        <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" title="{{ day.date }} · {{ day.views }} pageviews" data-tooltip="{{ day.date }} · {{ day.views }} pageviews"></span>
+      {% endfor %}
+    </div>
+    <div class="analytics-stats">
+      <span><strong data-format="number">{{ life.site.visitors }}</strong> visitors</span>
+      <span><strong>{% if life.site.visitors_delta_pct > 0 %}+{% endif %}{{ life.site.visitors_delta_pct }}%</strong> visitors vs prev</span>
+    </div>
+    {% if life.site.top_page and life.site.top_page.path %}
+    <div class="tile-foot analytics-top">
+      <span class="mini-label">Top page</span>
+      <span class="analytics-top-text">{{ life.site.top_page.path }}</span>
+      <span class="analytics-top-metric">{{ life.site.top_page.views }} views</span>
+    </div>
+    {% endif %}
+  </article>
+
+  <article class="tile tile--places">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z"></path></svg>
+        Places
+      </h2>
+      <span class="tile-chip chip-soft">{{ places_count }} countries &middot; home is India</span>
+    </header>
+    <div class="places-body">
+      <div class="places-map">
+        {% include life-map.svg %}
+      </div>
+      <ul class="places-list">
+        {% for place in life.places.countries %}
+          <li class="place{% if place.home %} place--home{% endif %}">
+            <span class="place-pin" aria-hidden="true"></span>
+            <span class="place-text">
+              <span class="place-name">{{ place.label }}</span>
+              <span class="place-note">{{ place.note }}{% if place.name != place.label %} &middot; {{ place.name }}{% endif %}</span>
+            </span>
+            <span class="place-code">{{ place.code }}</span>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </article>
+
+</div>
