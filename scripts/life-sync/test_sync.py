@@ -12,6 +12,7 @@ import stat
 import zipfile
 import sys
 import tempfile
+import zipfile
 import unittest
 import urllib.error
 import urllib.parse
@@ -637,6 +638,64 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(len(saved["history"]), 60)
             self.assertEqual(min(saved["history"]), "2026-10-02")
             self.assertEqual(max(saved["history"]), "2026-11-30")
+
+    def test_health_export_backfills_only_rounded_daily_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            archive = Path(tmp) / "export.zip"
+            xml = """<?xml version="1.0" encoding="UTF-8"?>
+<HealthData><Record type="HKQuantityTypeIdentifierStepCount"
+ sourceName="Test Phone" startDate="2023-08-03 10:00:00 +0530" value="100" />
+<Record type="HKQuantityTypeIdentifierStepCount"
+ sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="249" />
+<Record type="HKQuantityTypeIdentifierStepCount"
+ sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="300" />
+<Record type="HKQuantityTypeIdentifierHeartRate"
+ startDate="2026-12-19 11:00:00 +0530" value="999" />
+</HealthData>"""
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("apple_health_export/export.xml", xml)
+            changed, message = update_health.import_health_export(archive, data_dir, NOW, TZ)
+            self.assertTrue(changed)
+            self.assertIn("2 rounded daily", message)
+            saved = json.loads((data_dir / "steps.json").read_text())
+            self.assertEqual(saved["history"], {"2023-08-03": 100, "2026-12-19": 500})
+            self.assertEqual(saved["today"], 500)
+            self.assertNotIn("sourceName", (data_dir / "steps.json").read_text())
+            self.assertNotIn("HeartRate", (data_dir / "steps.json").read_text())
+
+    def test_health_export_retains_latest_60_recorded_days(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            archive = Path(tmp) / "export.zip"
+            rows = [
+                f'<Record type="HKQuantityTypeIdentifierStepCount" '
+                f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1000 + day * 100}" />'
+                for day in range(1, 32)
+            ]
+            xml = "<HealthData>" + "".join(rows) + "</HealthData>"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("apple_health_export/export.xml", xml)
+            changed, _ = update_health.import_health_export(archive, data_dir, NOW, TZ)
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "steps.json").read_text())
+            self.assertEqual(len(saved["history"]), 31)
+            self.assertEqual(min(saved["history"]), "2026-10-01")
+            self.assertEqual(max(saved["history"]), "2026-10-31")
+            self.assertTrue(all(value % 100 == 0 for value in saved["history"].values()))
+
+    def test_invalid_health_export_does_not_touch_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            path = data_dir / "steps.json"
+            path.write_text('{"sample": true, "today": 0}')
+            archive = Path(tmp) / "empty.zip"
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("apple_health_export/export.xml", "<HealthData />")
+            with self.assertRaisesRegex(ValueError, "no valid step records"):
+                update_health.import_health_export(archive, data_dir, NOW, TZ)
+            self.assertEqual(path.read_text(), '{"sample": true, "today": 0}')
 
     def test_cli_ignores_bad_json(self):
         with tempfile.TemporaryDirectory() as tmp:
