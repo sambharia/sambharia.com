@@ -2269,6 +2269,38 @@ class RepoIntegrationTests(unittest.TestCase):
         for needle in ["save_headers.py x", "save_headers.py ga4", "repository_dispatch", "life-health", "Bike"]:
             self.assertIn(needle, setup)
 
+    def test_quotes_page_data_and_nav_link_are_removed(self):
+        root = self.ROOT
+        self.assertFalse((root / "_pages/quotes.md").exists())
+        self.assertFalse((root / "_data/quotes.yml").exists())
+        nav = (root / "_includes/nav.html").read_text(encoding="utf-8")
+        self.assertRegex(nav, r'href="\{\{\s*site\.baseurl\s*\}\}/life"')
+        self.assertNotIn("/quotes", nav)
+        self.assertNotIn("quotes", nav.lower())
+        for folder in ("_pages", "_includes", "_layouts", "_data"):
+            for path in (root / folder).rglob("*"):
+                if not path.is_file():
+                    continue
+                content = path.read_text(encoding="utf-8", errors="ignore").lower()
+                self.assertNotIn("/quotes", content, str(path))
+                self.assertNotIn("site.data.quotes", content, str(path))
+
+    def test_mobile_navigation_wraps_and_keeps_life_reachable(self):
+        nav = (self.ROOT / "_includes/nav.html").read_text(encoding="utf-8")
+        self.assertRegex(nav, r">life</a>")
+        style = (self.ROOT / "_sass/_style.scss").read_text(encoding="utf-8")
+        nav_block = style[style.index("nav {"):style.index("#notes-entry-container")]
+        self.assertRegex(nav_block, r"\.nav-links\s*\{[^}]*flex-wrap:\s*wrap")
+        mobile = nav_block[nav_block.index("@media (max-width: 640px)"):]
+        self.assertIn("flex-direction: column", mobile)
+        mobile_links = re.search(r"\.nav-links\s*\{([^}]*)\}", mobile)
+        self.assertIsNotNone(mobile_links)
+        self.assertNotIn("nowrap", mobile_links.group(1))
+        self.assertRegex(mobile_links.group(1), r"gap:\s*0\.[0-9]+em")
+        life = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        life_mobile = life[life.index("@media (max-width: 680px)"):]
+        self.assertRegex(life_mobile, r"\.nav-links\s*\{[^}]*gap:\s*0\.[0-9]+em")
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
