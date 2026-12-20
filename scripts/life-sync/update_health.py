@@ -52,27 +52,42 @@ KEEP_DAYS = 60
 METRIC_STEPS = "steps"
 METRIC_ACTIVE_ENERGY = "active_energy_kcal"
 METRIC_DISTANCE = "distance_km"
-METRICS = (METRIC_STEPS, METRIC_ACTIVE_ENERGY, METRIC_DISTANCE)
-METRIC_DISPLAY = {
-    METRIC_STEPS: "steps",
-    METRIC_ACTIVE_ENERGY: "active energy",
-    METRIC_DISTANCE: "distance",
+METRIC_DEFINITIONS = {
+    METRIC_STEPS: {
+        "label": "steps",
+        "max": MAX_STEPS,
+        "round": lambda value: round_steps(value),
+        "aliases": ("steps",),
+        "history_key": "history",
+        "today_key": "today",
+        "default_goal": 10000,
+        "summary": lambda value: f"{value:,} steps",
+    },
+    METRIC_ACTIVE_ENERGY: {
+        "label": "active energy",
+        "max": MAX_ACTIVE_ENERGY_KCAL,
+        "round": lambda value: round_active_energy(value),
+        "aliases": ("active_energy_kcal", "active_energy"),
+        "history_key": "active_energy_history",
+        "today_key": "today_active_energy_kcal",
+        "default_goal": 500,
+        "summary": lambda value: f"{value:,} kcal",
+    },
+    METRIC_DISTANCE: {
+        "label": "distance",
+        "max": MAX_DISTANCE_KM,
+        "round": lambda value: round_distance(value),
+        "aliases": ("distance_km", "distance"),
+        "history_key": "distance_history",
+        "today_key": "today_distance_km",
+        "default_goal": 8.0,
+        "summary": lambda value: f"{value:.1f} km",
+    },
 }
-METRIC_HISTORY_KEY = {
-    METRIC_STEPS: "history",
-    METRIC_ACTIVE_ENERGY: "active_energy_history",
-    METRIC_DISTANCE: "distance_history",
-}
-PAYLOAD_ALIASES = {
-    METRIC_STEPS: ("steps",),
-    METRIC_ACTIVE_ENERGY: ("active_energy_kcal", "active_energy"),
-    METRIC_DISTANCE: ("distance_km", "distance"),
-}
-DEFAULT_GOALS = {
-    METRIC_STEPS: 10000,
-    METRIC_ACTIVE_ENERGY: 500,
-    METRIC_DISTANCE: 8.0,
-}
+METRICS = tuple(METRIC_DEFINITIONS)
+METRIC_DISPLAY = {metric: spec["label"] for metric, spec in METRIC_DEFINITIONS.items()}
+PAYLOAD_ALIASES = {metric: spec["aliases"] for metric, spec in METRIC_DEFINITIONS.items()}
+DEFAULT_GOALS = {metric: spec["default_goal"] for metric, spec in METRIC_DEFINITIONS.items()}
 FITNESS_FILENAME = "fitness.json"
 LEGACY_FILENAME = "steps.json"
 
@@ -122,19 +137,11 @@ def round_distance(value: float) -> float:
 
 
 def _round_metric(metric: str, value: float):
-    if metric == METRIC_STEPS:
-        return round_steps(value)
-    if metric == METRIC_ACTIVE_ENERGY:
-        return round_active_energy(value)
-    return round_distance(value)
+    return METRIC_DEFINITIONS[metric]["round"](value)
 
 
 def _max_metric(metric: str) -> float:
-    if metric == METRIC_STEPS:
-        return MAX_STEPS
-    if metric == METRIC_ACTIVE_ENERGY:
-        return MAX_ACTIVE_ENERGY_KCAL
-    return MAX_DISTANCE_KM
+    return METRIC_DEFINITIONS[metric]["max"]
 
 
 def _payload_metric(payload: dict, metric: str):
@@ -184,50 +191,40 @@ def _goal_number(value, metric: str):
     number = _clean_number(value, f"{METRIC_DISPLAY[metric]} goal", 10_000_000)
     if number <= 0:
         raise ValueError(f"{METRIC_DISPLAY[metric]} goal must be positive")
-    if metric == METRIC_STEPS:
-        return int(round(number))
-    if metric == METRIC_ACTIVE_ENERGY:
+    if metric in (METRIC_STEPS, METRIC_ACTIVE_ENERGY):
         return int(round(number))
     return float(number)
 
 
-def _valid_goals(raw) -> dict:
-    goals: dict = {}
+def _parse_goals(raw, *, strict: bool) -> dict:
+    """Parse canonical/legacy goal keys, rejecting or skipping bad values."""
+    if raw is None:
+        return {}
     if not isinstance(raw, dict):
-        return goals
+        if strict:
+            raise ValueError("goals must be a JSON object")
+        return {}
+    goals = {}
     for metric in METRICS:
-        value = raw.get(metric)
-        if value is None:
-            for alias in PAYLOAD_ALIASES[metric][1:]:
-                if alias in raw:
-                    value = raw.get(alias)
-                    break
+        _, value = _payload_metric(raw, metric)
         if value is None:
             continue
         try:
             goals[metric] = _goal_number(value, metric)
         except ValueError:
-            continue
+            if strict:
+                raise
     return goals
+
+
+def _parse_valid_goals(raw) -> dict:
+    return _parse_goals(raw, strict=False)
 
 
 def normalize_goals(overrides=None, base=None) -> dict:
     goals = dict(DEFAULT_GOALS)
-    goals.update(_valid_goals(base))
-    if overrides is None:
-        return goals
-    if not isinstance(overrides, dict):
-        raise ValueError("goals must be a JSON object")
-    for metric in METRICS:
-        value = overrides.get(metric)
-        if value is None:
-            for alias in PAYLOAD_ALIASES[metric][1:]:
-                if alias in overrides:
-                    value = overrides.get(alias)
-                    break
-        if value is None:
-            continue
-        goals[metric] = _goal_number(value, metric)
+    goals.update(_parse_valid_goals(base))
+    goals.update(_parse_goals(overrides, strict=True))
     return goals
 
 
@@ -297,12 +294,11 @@ def _histories_from_existing(existing: dict) -> dict:
             else:
                 single = _valid_history({key: value}, METRIC_STEPS)
                 histories[METRIC_STEPS].update(single)
-    histories[METRIC_ACTIVE_ENERGY].update(
-        _valid_history(existing.get("active_energy_history"), METRIC_ACTIVE_ENERGY)
-    )
-    histories[METRIC_DISTANCE].update(
-        _valid_history(existing.get("distance_history"), METRIC_DISTANCE)
-    )
+    for metric in (METRIC_ACTIVE_ENERGY, METRIC_DISTANCE):
+        spec = METRIC_DEFINITIONS[metric]
+        histories[metric].update(
+            _valid_history(existing.get(spec["history_key"]), metric)
+        )
     return histories
 
 
@@ -345,11 +341,8 @@ def _build_snapshot(
     snapshot["today_date"] = latest_text
     snapshot["goals"] = dict(goals)
     snapshot["goal_progress_pct"] = {}
-    for metric, today_key in (
-        (METRIC_STEPS, "today"),
-        (METRIC_ACTIVE_ENERGY, "today_active_energy_kcal"),
-        (METRIC_DISTANCE, "today_distance_km"),
-    ):
+    for metric, spec in METRIC_DEFINITIONS.items():
+        today_key = spec["today_key"]
         if today_key in snapshot:
             percent = min(
                 100, math.floor(snapshot[today_key] / goals[metric] * 100 + 0.5)
@@ -371,8 +364,9 @@ def _build_snapshot(
         entry = {
             "day": DAY_LABELS[i],
             "date": day_iso,
-            "value": steps_history.get(day_iso, 0),
         }
+        if day_iso in steps_history:
+            entry["value"] = steps_history[day_iso]
         if day_iso in energy_history:
             entry[METRIC_ACTIVE_ENERGY] = energy_history[day_iso]
         if day_iso in distance_history:
@@ -396,29 +390,27 @@ def _build_snapshot(
         snapshot["week_peaks"][metric] = max(peak, 1)
 
     streak = 0
-    cursor = latest
+    # A different metric's newer ping must not invent a zero Steps day. The
+    # streak is anchored to the latest actual Steps recording.
+    step_dates = sorted(steps_history)
+    cursor = date.fromisoformat(step_dates[-1]) if step_dates else latest
     while steps_history.get(cursor.isoformat(), 0) > 0:
         streak += 1
         cursor -= timedelta(days=1)
     snapshot["streak_days"] = streak
 
-    snapshot["history"] = dict(steps_history)
-    snapshot["active_energy_history"] = dict(energy_history)
-    snapshot["distance_history"] = dict(distance_history)
+    for metric, spec in METRIC_DEFINITIONS.items():
+        snapshot[spec["history_key"]] = dict(histories.get(metric, {}))
     if include_updated_at:
         snapshot["updated_at"] = now.astimezone(tz).isoformat(timespec="seconds")
     return snapshot
 
 
 def _metric_summary(metrics: dict) -> str:
-    parts = []
-    if METRIC_STEPS in metrics:
-        parts.append(f"{metrics[METRIC_STEPS]:,} steps")
-    if METRIC_ACTIVE_ENERGY in metrics:
-        parts.append(f"{metrics[METRIC_ACTIVE_ENERGY]:,} kcal")
-    if METRIC_DISTANCE in metrics:
-        parts.append(f"{metrics[METRIC_DISTANCE]:.1f} km")
-    return ", ".join(parts)
+    return ", ".join(
+        METRIC_DEFINITIONS[metric]["summary"](value)
+        for metric, value in metrics.items()
+    )
 
 
 def apply_health_payload(
@@ -433,7 +425,7 @@ def apply_health_payload(
     try:
         day, metrics = validate_payload(payload, now, tz, allow_historical=allow_historical)
         existing = _load_existing(Path(data_dir))
-        existing_goals = _valid_goals(existing.get("goals"))
+        existing_goals = _parse_valid_goals(existing.get("goals"))
         final_goals = normalize_goals(
             goals, base=existing_goals if existing_goals else None
         )
@@ -544,7 +536,7 @@ def import_health_export(
     histories = _prune_histories(histories)
 
     existing = _load_existing(Path(data_dir))
-    existing_goals = _valid_goals(existing.get("goals"))
+    existing_goals = _parse_valid_goals(existing.get("goals"))
     final_goals = normalize_goals(goals, base=existing_goals if existing_goals else None)
     snapshot = _build_snapshot(
         histories, final_goals, now, tz, include_updated_at=True

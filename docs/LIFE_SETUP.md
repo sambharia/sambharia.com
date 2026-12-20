@@ -51,7 +51,7 @@ It creates:
 | What | Where |
 |---|---|
 | Config + credentials | `~/.config/life-sync/` (`700`, files `600`) |
-| Python venv (`ytmusicapi`, `google-auth`) | `~/.local/share/life-sync/venv` |
+| Python venv (`google-auth`) | `~/.local/share/life-sync/venv` |
 | Config file | `~/.config/life-sync/config.json` (`auto_push`, `timezone`, optional `ga4_property_id`) |
 | LaunchAgent (hourly, no wake) | `~/Library/LaunchAgents/com.sambharia.life-sync.plist` |
 | Log | `~/Library/Logs/life-sync.log` |
@@ -163,10 +163,10 @@ a 30-second public iTunes preview when available (never autoplay).
 
 Listening is **public-only**. Do not save YouTube Music cookies or configure
 private-history fallback for this tile; private history is not an approved
-fallback and would have different, misleading semantics. If legacy private
-headers exist locally, remove them securely. With the supported header-free
-setup, removing the public channel settings disables updates rather than
-switching to private history.
+fallback and would have different, misleading semantics. The sync and setup
+helpers do not read or save YouTube Music browser credentials. With the
+supported header-free setup, removing the public channel settings disables
+updates rather than switching to private history.
 
 ### Hevy (Lifting)
 
@@ -394,9 +394,13 @@ The card renders a static fallback from `_data/life/shipping.yml` and then
 that YAML file if needed.
 
 The contribution heatmap uses the same public graph as the GitHub profile.
-The local sync caches 371 public day counts in `_data/life/contributions.json`
-once/day; the browser can fetch the public graph if that snapshot is absent.
-Every day has a hover/focus label and clicking it opens the GitHub profile.
+The local sync normalizes its dates into Sunday-first weeks in
+`_data/life/contributions.json` once/day; the browser can fetch the public graph
+if that snapshot is absent. GitHub's boundary weeks can be partial, so the cache
+has 371 cells including explicit empty boundary placeholders with null counts.
+Those placeholders never count as contributions and are not interactive. Every
+real day has a hover/focus label and clicking it opens the GitHub profile.
+Tooltip-less real cells retain unknown counts rather than fabricated zeros.
 No token or private contribution data is needed.
 
 ### Location (manual)
@@ -436,10 +440,10 @@ private config label and coordinates are never copied to the snapshot.
 
 A fresh snapshot suppresses repeat requests for one hour. Use
 `--force-weather` to bypass that cache, or `--skip-weather` to leave the tile
-untouched during a manual sync. Missing/invalid config, transport errors, and
-unexpected responses keep the last good snapshot byte-for-byte. Until the
-first real sync, the committed sample has null weather values and displays
-**Not connected**, never fabricated conditions.
+untouched during a manual sync. With a real snapshot, missing/invalid config,
+transport errors, and unexpected responses keep it byte-for-byte. With no real
+snapshot, missing/invalid config writes null weather values and displays **Not
+connected**, never fabricated conditions.
 
 ### Photos (manual, user-approved public posts)
 

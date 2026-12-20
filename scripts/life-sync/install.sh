@@ -3,10 +3,13 @@
 #
 #   bash scripts/life-sync/install.sh [--auto-push | --no-push]
 #
-# - creates a private venv in ~/.local/share/life-sync/venv (ytmusicapi)
+# - creates a private venv in ~/.local/share/life-sync/venv (google-auth)
 # - writes ~/.config/life-sync/config.json (mode 600)
 # - writes and bootstraps ~/Library/LaunchAgents/com.sambharia.life-sync.plist
 #   (hourly, low priority, RunAtLoad catch-up after sleep; never wakes the Mac)
+#
+# It must run in a dedicated clean main checkout; it refuses feature branches
+# and any staged or unstaged changes, including untracked files.
 #
 # It does not ask for any passwords. Credentials are copied separately with
 # scripts/life-sync/save_headers.py (see docs/LIFE_SETUP.md).
@@ -59,6 +62,20 @@ if [[ ! -f "$REPO/_data/life/meta.yml" ]]; then
   exit 1
 fi
 
+run_git="$(command -v git || true)"
+if [[ -z "$run_git" ]]; then
+  echo "error: git not found; life-sync needs git to push data updates." >&2
+  exit 1
+fi
+if [[ "$($run_git -C "$REPO" branch --show-current)" != "main" ]]; then
+  echo "error: install life-sync only in a dedicated clean checkout on the main branch." >&2
+  exit 1
+fi
+if [[ -n "$($run_git -C "$REPO" status --porcelain --untracked-files=normal)" ]]; then
+  echo "error: the dedicated automation checkout must be clean; install elsewhere or clean it first." >&2
+  exit 1
+fi
+
 PY="${LIFE_SYNC_PYTHON:-}"
 if [[ -z "$PY" ]]; then
   PY="$(command -v python3 || true)"
@@ -98,7 +115,7 @@ GIT_DIR_PATH="$(dirname "$run_git")"
 echo "==> Creating private config directory ($CONFIG_DIR)"
 mkdir -p "$CONFIG_DIR"
 chmod 700 "$CONFIG_DIR"
-for f in "$CONFIG_DIR/ytmusic_headers.json" "$CONFIG_DIR/hevy_token.txt" "$CONFIG_DIR/config.json"; do
+for f in "$CONFIG_DIR/hevy_token.txt" "$CONFIG_DIR/config.json"; do
   if [[ -f "$f" ]]; then
     chmod 600 "$f"
   fi
@@ -210,7 +227,7 @@ Next, connect the sources you want (each is optional):
   4. X analytics:   python3 "$SCRIPT_DIR/save_headers.py" x
      (or import an analytics.x.com CSV: python3 "$SCRIPT_DIR/sync.py" --import-x-csv ~/Downloads/x.csv)
   5. Site analytics (GA4): python3 "$SCRIPT_DIR/save_headers.py" ga4 --file ~/Downloads/key.json --property-id <numeric id>
-  6. Steps on iPhone: follow "Steps" in docs/LIFE_SETUP.md (iOS Shortcut + PAT).
+  6. Fitness on iPhone: follow "Fitness" in docs/LIFE_SETUP.md (iOS Shortcut + PAT).
 
 Full guide: docs/LIFE_SETUP.md
 EOF

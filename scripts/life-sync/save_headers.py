@@ -3,10 +3,8 @@
 
 Never paste these values into chat, an issue, or a commit. Run this locally:
 
-    # YouTube Music: in Chrome on music.youtube.com, DevTools -> Network ->
-    # filter "browse" -> click a request -> right-click -> Copy -> Copy as cURL.
-    # Then paste it at the prompt:
-    python3 scripts/life-sync/save_headers.py ytmusic
+    # YouTube Music needs no credentials: Listening uses the public
+    # Songs on repeat shelf only.
 
     # Hevy: on hevy.com, DevTools -> Network -> any api.hevyapp.com request ->
     # right-click -> Copy -> Copy as cURL, then:
@@ -38,19 +36,6 @@ import sys
 import tempfile
 import urllib.parse
 from pathlib import Path
-
-YT_HEADER_ALLOWLIST = {
-    "authorization",
-    "cookie",
-    "x-goog-authuser",
-    "x-goog-visitor-id",
-    "user-agent",
-    "accept-language",
-    "origin",
-    "referer",
-    "x-origin",
-}
-YT_REQUIRED = {"authorization", "cookie"}
 
 X_HEADER_ALLOWLIST = {
     "authorization",
@@ -201,31 +186,6 @@ def write_private(path: Path, content: str) -> None:
         except OSError:
             pass
         raise
-
-
-def extract_ytmusic_headers(text: str) -> dict[str, str]:
-    raw = parse_curl_headers(text)
-    headers = {
-        name: value
-        for name, value in raw.items()
-        if name in YT_HEADER_ALLOWLIST and value
-    }
-    missing = YT_REQUIRED - headers.keys()
-    if missing:
-        raise ValueError(
-            "missing header(s) "
-            + ", ".join(sorted(missing))
-            + " - copy the request from music.youtube.com while signed in "
-            "('Copy as cURL') and make sure it is a /browse request"
-        )
-    if "SAPISIDHASH" not in headers["authorization"]:
-        raise ValueError(
-            "authorization header does not look like a browser session "
-            "(expected SAPISIDHASH); make sure you copied a request from "
-            "music.youtube.com while signed in"
-        )
-    headers.setdefault("x-goog-authuser", "0")
-    return {k: headers[k] for k in sorted(headers)}
 
 
 def extract_hevy_token(text: str) -> str:
@@ -393,7 +353,7 @@ def read_input(path: str | None) -> str:
 
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Save life-sync credentials locally")
-    parser.add_argument("service", choices=("ytmusic", "hevy", "x", "ga4"))
+    parser.add_argument("service", choices=("hevy", "x", "ga4"))
     parser.add_argument("--file", help="Read from a file instead of stdin")
     parser.add_argument(
         "--property-id",
@@ -454,12 +414,7 @@ def main(argv=None) -> int:
         return 1
 
     try:
-        if args.service == "ytmusic":
-            headers = extract_ytmusic_headers(text)
-            target = config_dir / "ytmusic_headers.json"
-            write_private(target, json.dumps(headers, indent=2, sort_keys=True) + "\n")
-            detail = "authorization + cookie (kept locally only)"
-        elif args.service == "hevy":
+        if args.service == "hevy":
             token = extract_hevy_token(text)
             target = config_dir / "hevy_token.txt"
             write_private(target, token + "\n")
@@ -474,9 +429,7 @@ def main(argv=None) -> int:
         return 1
 
     print(f"Saved {args.service} credentials ({detail}) to {target} (mode 600).")
-    if args.service == "ytmusic":
-        print("Note: this browser session can expire; if sync logs a 401/403, run this helper again.")
-    elif args.service == "hevy":
+    if args.service == "hevy":
         print("Note: the Hevy web token can expire; if sync logs a 401/403, run this helper again.")
     else:
         print("Note: if X logs a 401/403 or 404, recopy the analytics request and run this helper again.")

@@ -20,22 +20,22 @@ credentials that the final tile contract intentionally avoids.
   locally without executing JavaScript; label the card **On repeat** and
   preserve real track, artist, album, artwork, and link metadata. No YouTube
   Music cookies, private browser headers, or API key are needed or approved.
-- Private history is **not an approved fallback**, even though dormant legacy
-  helper code remains in `sync.py`. The supported setup has no legacy YouTube
-  Music headers: removing public-channel configuration then disables updates.
-  Do not configure the legacy helper to switch the tile to private
-  chronological history. Failed public polls retain the last good public
-  snapshot.
+- Private history is **not an approved fallback**. The legacy importer and
+  credential helper were removed after the integration review. The supported
+  setup has no YouTube Music headers: removing public-channel configuration
+  disables updates. Failed public polls retain the last good public snapshot.
 - Extract the current book's declared cover from the local EPUB (zip or
   expanded folder), store only the image in `assets/images/life/`, and never
   publish EPUB contents or local paths.
 - Show the real album art over a vinyl disc. Clicking toggles a public
   30-second iTunes preview when one is available; no autoplay, hidden media
   embed, or media stream is stored. Full-track and per-song links open YT Music.
-- Cache the public GitHub contributions graph (371 daily counts) in
-  `_data/life/contributions.json` once per day, with a browser-side public
-  fallback. It is rendered as an accessible scrollable heatmap, newest weeks
-  first in view. No token is needed.
+- Cache the public GitHub contributions graph (371 cells in complete Sunday-first
+  weeks) in `_data/life/contributions.json` once per day, with a browser-side
+  public fallback. Sort and validate real dates instead of relying on DOM order;
+  tooltip-less cells retain unknown counts. Partial boundary weeks use explicit
+  null-count placeholders, never fabricated activity. The graph is accessible
+  and scrollable, newest weeks first in view. No token is needed.
 - Use explicit hover and keyboard-focus labels for every bar and contribution
   day; native `title` labels remain as fallback.
 
