@@ -4,7 +4,7 @@
     <a class="internal-link" href="{{ site.baseurl }}/writing">writing</a>
     <a class="internal-link" href="{{ site.baseurl }}/projects">projects</a>
     <a class="internal-link" href="{{ site.baseurl }}/likes">likes</a>
-    <a class="internal-link" href="{{ site.baseurl }}/photos">photos</a>
+    <a class="internal-link" href="{{ '/photos/' | relative_url }}"{% if page.url == "/photos/" %} aria-current="page"{% endif %}>photos</a>
     <a class="internal-link" href="{{ site.baseurl }}/life"{% if page.url == "/life/" %} aria-current="page"{% endif %}>life</a>
   </div>
 </div>

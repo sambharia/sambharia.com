@@ -4,9 +4,9 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
 
 - **Life dashboard** — the public `/life/` page: a bento-style snapshot of
   Siddharth's days, rendered by Jekyll from `_data/life/`.
-- **Card / tile** — one unit on the dashboard. Current set (11): Steps,
+- **Card / tile** — one unit on the dashboard. Current set (12): Steps,
   Listening, Lifting, Reading, Shipping, X, Site, Location, What I use,
-  Socials, and Blog. Sleep, Recovery, and Writing were dropped.
+  Photos, Socials, and Blog. Sleep, Recovery, and Writing were dropped.
 - **Snapshot** — the most recent successfully synced values for a card. The
   page is static HTML rebuilt when data changes; it is not a live stream.
 - **Sample data** — the unconnected state marked with `"sample": true` in a
@@ -37,6 +37,10 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   locally committed static SVG map. Manual data in `_data/life/location.yml`;
   no live map requests, device position, or exact location. The visited list
   retains India, Japan, Thailand, and the UAE.
+- **Photos** — a manually curated selection of user-approved public-post images
+  in `_data/photos.yml`, displayed in the Photos tile and `/photos` gallery.
+  Optimized, metadata-stripped JPEGs live in `assets/images/photos/`; no live
+  social scraping, remote media hotlinks, or location metadata.
 - **Site analytics** — sambharia.com GA4 Data API snapshot (`_data/life/site.json`):
   28-day pageviews/active users vs. the previous 28 days, daily bars ending
   yesterday, and top page path. Credentials: local service-account key plus

@@ -2583,6 +2583,118 @@ class RepoIntegrationTests(unittest.TestCase):
         for cls in (".uses-list", ".social-list", ".blog-title"):
             self.assertIn(cls, scss)
 
+    @staticmethod
+    def parse_photos_data(text):
+        items = []
+        current = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("- "):
+                current = {}
+                items.append(current)
+                stripped = stripped[2:]
+            if current is not None and ":" in stripped:
+                key, value = stripped.split(":", 1)
+                value = value.strip()
+                if value.startswith('"') and value.endswith('"'):
+                    value = json.loads(value)
+                current[key.strip()] = value
+        return items
+
+    @staticmethod
+    def jpeg_markers(data):
+        assert data[:2] == b"\xff\xd8", "not a JPEG"
+        markers = []
+        i = 2
+        while i + 3 < len(data) and data[i] == 0xFF:
+            while i < len(data) and data[i] == 0xFF:
+                i += 1
+            marker = data[i]
+            i += 1
+            if marker in (0xD9, 0xDA):
+                break
+            length = int.from_bytes(data[i : i + 2], "big")
+            markers.append(marker)
+            i += length
+        return markers
+
+    def test_photos_data_and_assets_are_local_compressed_and_metadata_stripped(self):
+        photos_path = self.ROOT / "_data/photos.yml"
+        photos = self.parse_photos_data(photos_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(photos), 4)
+        self.assertLessEqual(len(photos), 6)
+
+        raw = photos_path.read_text(encoding="utf-8").lower()
+        for banned in ["http://", "https://", "twimg", "pbs.twimg", "x.com", "t.co"]:
+            self.assertNotIn(banned, raw)
+
+        seen = set()
+        featured = []
+        for photo in photos:
+            for field in ("src", "alt", "caption"):
+                self.assertTrue(photo.get(field), f"missing {field}: {photo}")
+            src = photo["src"]
+            self.assertTrue(src.startswith("/assets/images/photos/"), src)
+            self.assertTrue(src.lower().endswith(".jpg"), src)
+            self.assertNotIn(src, seen)
+            seen.add(src)
+            if photo.get("featured") == "true":
+                featured.append(photo)
+
+            asset = self.ROOT / src.lstrip("/")
+            self.assertTrue(asset.is_file(), src)
+            data = asset.read_bytes()
+            self.assertLess(len(data), 500_000, f"{src} is not compressed")
+            self.assertTrue(data.endswith(b"\xff\xd9"), f"incomplete JPEG: {src}")
+            markers = self.jpeg_markers(data)
+            for marker in markers:
+                self.assertNotEqual(marker, 0xFE, f"comment segment in {src}")
+                if 0xE1 <= marker <= 0xEF:
+                    self.fail(f"metadata segment APP{marker - 0xE0} in {src}")
+            lowered = data.lower()
+            for banned in [b"exif", b"http://ns.adobe.com/xap", b"gps", b"icc_profile", b"photoshop"]:
+                self.assertNotIn(banned, lowered, f"metadata in {src}")
+            self.assertEqual(photo["alt"].strip(), photo["alt"])
+            self.assertLessEqual(len(photo["alt"]), 160)
+        self.assertEqual(len(featured), 1)
+        asset_dir = self.ROOT / "assets/images/photos"
+        self.assertEqual(
+            {path.name for path in asset_dir.iterdir() if path.is_file()},
+            {Path(src).name for src in seen},
+            "Photo asset directory must contain only curated, optimized gallery images",
+        )
+
+        gallery = (self.ROOT / "_pages/photos.md").read_text(encoding="utf-8")
+        self.assertRegex(gallery, r"(?m)^permalink: /photos/$")
+        self.assertIn("site.data.photos", gallery)
+        self.assertIn("photo.src", gallery)
+        self.assertIn("photo.alt", gallery)
+        self.assertIn("photo.caption", gallery)
+        self.assertNotIn("http://", gallery.lower())
+        self.assertNotIn("https://", gallery.lower())
+
+    def test_life_photos_tile_shows_featured_local_photo_and_links_to_gallery(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--photos[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match)
+        tile = match.group(0)
+        for needle in [
+            "site.data.photos",
+            "featured_photo.src",
+            "featured_photo.alt",
+            'href="{{ \'/photos/\' | relative_url }}"',
+            "<img",
+        ]:
+            self.assertIn(needle, tile)
+        for banned in ["http://", "https://", "twimg"]:
+            self.assertNotIn(banned, tile.lower())
+
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertIn(".tile--photos", scss)
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
