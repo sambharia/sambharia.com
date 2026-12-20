@@ -122,7 +122,8 @@ body.life-body {
   }
 
   a:focus-visible,
-  button:focus-visible {
+  button:focus-visible,
+  [tabindex="0"]:focus-visible {
     outline: 2px solid var(--accent);
     outline-offset: 3px;
     border-radius: 6px;
@@ -893,6 +894,10 @@ a.chip-link:visited {
 .bar-chart--lifting .bar-track {
   max-width: 26px;
   border-radius: 7px;
+}
+
+.bar-track:focus-within {
+  overflow: visible;
 }
 
 .bar-fill {

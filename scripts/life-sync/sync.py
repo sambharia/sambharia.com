@@ -7,7 +7,7 @@ live in `~/.config/life-sync/` (mode 600).
 
 Sources handled here:
   * Reading   - Apple Books local SQLite database (read-only).
-  * Listening - YouTube Music account history via ytmusicapi (optional).
+  * Listening - public YouTube Music Songs on repeat (no credentials).
   * Lifting   - Hevy web API (optional), or a manual CSV import fallback.
   * X         - x.com Premium analytics GraphQL replay (optional).
   * Site      - sambharia.com GA4 Data API via a service account (optional).
@@ -143,6 +143,68 @@ def parse_number(value) -> float | None:
         return None
 
 
+UNCONNECTED_SNAPSHOTS = {
+    "music.json": {
+        "source": "public_profile",
+        "history_kind": "on_repeat",
+        "channel_id": "",
+        "channel_url": "",
+        "is_playing": False,
+        "video_id": "",
+        "title": "",
+        "artist": "",
+        "album": "",
+        "duration": "",
+        "duration_seconds": None,
+        "url": "",
+        "art_url": "",
+        "recent": [],
+        "artists_on_repeat": [],
+    },
+    "reading.json": {
+        "title": "",
+        "author": "",
+        "progress_pct": 0,
+        "current_page": None,
+        "total_pages": None,
+        "books_finished_year": 0,
+        "last_opened": None,
+        "cover_url": None,
+    },
+    "weather.json": {
+        "source": "open_meteo",
+        "temperature_c": None,
+        "feels_like_c": None,
+        "humidity_pct": None,
+        "precipitation_mm": None,
+        "wind_kph": None,
+        "weather_code": None,
+        "condition": None,
+        "is_day": None,
+        "observed_at": None,
+    },
+}
+
+
+def unconnected_snapshot(data_dir: Path, filename: str, now: datetime, **metrics) -> bool:
+    """Write an honest empty state only when no real snapshot exists."""
+    path = data_dir / filename
+    existing = load_json(path)
+    if existing and existing.get("sample") is False:
+        return False
+    values = dict(UNCONNECTED_SNAPSHOTS.get(filename, {}))
+    values.update(metrics)
+    return write_if_changed(path, {"sample": True, **values}, now)
+
+
+def keep_last_good_or_unconnected(data_dir: Path, filename: str, now: datetime, **metrics) -> bool:
+    """Retain real data on errors; otherwise leave a visible empty state."""
+    existing = load_json(data_dir / filename)
+    if existing is not None and existing.get("sample") is not True:
+        return False
+    return unconnected_snapshot(data_dir, filename, now, **metrics)
+
+
 def nice_weight(weight_kg: float):
     rounded = round(float(weight_kg), 1)
     return int(rounded) if rounded == int(rounded) else rounded
@@ -256,6 +318,11 @@ def summarize_reading(rows: list[dict], now: datetime, tz) -> dict | None:
             current_page = min(total_pages, max(1, round(progress * total_pages)))
         else:
             current_page = None
+        if progress < 0.99 and total_pages == 1:
+            # Books sometimes exposes a one-page/default page count for reflowable
+            # titles. Unknown pages are better than a contradiction with progress.
+            current_page = None
+            total_pages = None
     else:
         current_page = None
 
@@ -290,15 +357,21 @@ def sync_reading(
     db = db_path or find_books_db()
     if db is None:
         log.warning("Reading: Apple Books database not found; keeping last snapshot")
+        if keep_last_good_or_unconnected(data_dir, "reading.json", now):
+            return [data_dir / "reading.json"]
         return []
     try:
         rows = read_books_rows(db, tz)
     except sqlite3.Error as exc:
         log.warning("Reading: could not read Apple Books database (%s); keeping last snapshot", exc)
+        if keep_last_good_or_unconnected(data_dir, "reading.json", now):
+            return [data_dir / "reading.json"]
         return []
     payload = summarize_reading(rows, now, tz)
     if payload is None:
         log.warning("Reading: no Apple Books entries with an open date; keeping last snapshot")
+        if keep_last_good_or_unconnected(data_dir, "reading.json", now):
+            return [data_dir / "reading.json"]
         return []
     changed_paths: list[Path] = []
     if repo is not None:
@@ -313,183 +386,6 @@ def sync_reading(
     else:
         log.info("Reading: unchanged (%s, %.1f%%)", payload["title"], payload["progress_pct"])
     return changed_paths
-
-
-# ---------------------------------------------------------------------------
-# Listening - YouTube Music account history (ytmusicapi, optional)
-# ---------------------------------------------------------------------------
-
-
-class ListeningAuthError(RuntimeError):
-    """Raised when the copied YouTube Music browser headers are rejected."""
-
-
-def load_ytmusic_headers(path: Path) -> dict:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError) as exc:
-        raise ValueError(f"cannot read {path}: {exc}") from exc
-    if not isinstance(data, dict):
-        raise ValueError("YouTube Music headers must be a JSON object")
-    headers = {str(k).lower(): str(v) for k, v in data.items() if isinstance(v, str)}
-    if not headers.get("authorization") or not headers.get("cookie"):
-        raise ValueError(
-            "YouTube Music headers need both `authorization` and `cookie` "
-            "(see docs/LIFE_SETUP.md)"
-        )
-    if "x-goog-authuser" not in headers:
-        headers["x-goog-authuser"] = "0"
-    chmod_private(path)
-    return headers
-
-
-def format_duration(seconds) -> str | None:
-    value = parse_number(seconds)
-    if value is None or value <= 0:
-        return None
-    total = int(round(value))
-    return f"{total // 60}:{total % 60:02d}"
-
-
-def _art_url(item: dict) -> str:
-    thumbnails = item.get("thumbnails")
-    if isinstance(thumbnails, list):
-        urls = [t.get("url") for t in thumbnails if isinstance(t, dict) and t.get("url")]
-        if urls:
-            return str(urls[-1])
-    return ""
-
-
-def _normalize_track(item: dict) -> dict | None:
-    if not isinstance(item, dict):
-        return None
-    title = str(item.get("title") or "").strip()
-    video_id = item.get("videoId") or item.get("video_id")
-    if not title or not video_id:
-        return None
-    artists = item.get("artists")
-    if isinstance(artists, list):
-        artist = ", ".join(
-            str(a.get("name")).strip()
-            for a in artists
-            if isinstance(a, dict) and a.get("name")
-        )
-    else:
-        artist = str(item.get("artist") or "").strip()
-    album = item.get("album")
-    album_name = album.get("name") if isinstance(album, dict) else album
-    duration_seconds = parse_number(item.get("duration_seconds"))
-    if duration_seconds is None and item.get("duration"):
-        duration_seconds = parse_number(item.get("duration"))
-    return {
-        "video_id": str(video_id),
-        "title": title,
-        "artist": artist or "Unknown artist",
-        "album": str(album_name or "").strip(),
-        "duration": str(item.get("duration") or "") if item.get("duration") else format_duration(duration_seconds) or "",
-        "duration_seconds": int(duration_seconds) if duration_seconds else None,
-        "url": f"https://music.youtube.com/watch?v={video_id}",
-        "art_url": _art_url(item),
-    }
-
-
-def summarize_listening(history) -> dict | None:
-    if not isinstance(history, list):
-        return None
-    tracks = []
-    seen = set()
-    for item in history:
-        track = _normalize_track(item)
-        if track is None:
-            continue
-        key = track["video_id"]
-        if key in seen:
-            continue
-        seen.add(key)
-        tracks.append(track)
-        if len(tracks) >= 5:
-            break
-    if not tracks:
-        return None
-
-    current = tracks[0]
-    recent = [
-        {
-            "title": t["title"],
-            "artist": t["artist"],
-            "duration": t["duration"] or "",
-            "url": t["url"],
-            "art_url": t["art_url"],
-        }
-        for t in tracks[1:]
-    ]
-    return {
-        "sample": False,
-        "source": "private_history",
-        "history_kind": "recent",
-        "is_playing": False,
-        "title": current["title"],
-        "artist": current["artist"],
-        "album": current["album"],
-        "duration": current["duration"],
-        "duration_seconds": current["duration_seconds"],
-        "url": current["url"],
-        "art_url": current["art_url"],
-        "recent": recent,
-    }
-
-
-def _default_ytmusic_client(headers: dict):
-    from ytmusicapi import YTMusic  # imported lazily; optional dependency
-
-    return YTMusic(headers)
-
-
-def sync_listening(
-    headers_path: Path,
-    data_dir: Path,
-    now: datetime,
-    client_factory=None,
-) -> bool:
-    if not headers_path.is_file():
-        log.info("Listening: not configured (missing %s)", headers_path)
-        return False
-    try:
-        headers = load_ytmusic_headers(headers_path)
-    except ValueError as exc:
-        log.warning("Listening: %s; keeping last snapshot", exc)
-        return False
-
-    try:
-        factory = client_factory or _default_ytmusic_client
-        client = factory(headers)
-        history = client.get_history()
-    except Exception as exc:  # ytmusicapi raises several custom error types
-        text = str(exc)
-        status = getattr(getattr(exc, "response", None), "status_code", None)
-        if status in (401, 403) or "HTTP 401" in text or "HTTP 403" in text or "Unauthorized" in text:
-            log.error(
-                "Listening: STOP - YouTube Music rejected the saved headers (%s). "
-                "Recopy them per docs/LIFE_SETUP.md; keeping the last snapshot.",
-                text.splitlines()[0][:160] if text else type(exc).__name__,
-            )
-        else:
-            log.warning(
-                "Listening: request failed (%s); keeping the last snapshot",
-                text.splitlines()[0][:160] if text else type(exc).__name__,
-            )
-        return False
-
-    payload = summarize_listening(history)
-    if payload is None:
-        log.warning("Listening: history was empty or unreadable; keeping the last snapshot")
-        return False
-    changed = write_if_changed(data_dir / "music.json", payload, now)
-    if changed:
-        log.info("Listening: updated -> %s - %s", payload["title"], payload["artist"])
-    else:
-        log.info("Listening: unchanged (%s - %s)", payload["title"], payload["artist"])
-    return changed
 
 
 # ---------------------------------------------------------------------------
@@ -734,6 +630,7 @@ def summarize_workouts(
         "week": [
             {
                 "day": DAY_LABELS[i],
+                "date": d.isoformat(),
                 "value": int(round(daily[d])),
             }
             for i, d in enumerate(week_dates)
@@ -849,12 +746,24 @@ def sync_hevy(
 ) -> bool:
     if not token_path.is_file():
         log.info("Lifting: not configured (missing %s)", token_path)
-        return False
+        return unconnected_snapshot(
+            data_dir,
+            "lifting.json",
+            now,
+            volume_week_kg=0,
+            sessions_week=0,
+            sessions_target=sessions_target,
+            volume_delta_pct=0,
+            personal_best=None,
+            last_workout=None,
+            today_index=now.astimezone(tz).weekday(),
+            week=[],
+        )
     try:
         token = load_hevy_token(token_path)
     except (OSError, ValueError) as exc:
         log.warning("Lifting: %s; keeping last snapshot", exc)
-        return False
+        return keep_last_good_or_unconnected(data_dir, "lifting.json", now)
 
     existing = load_json(data_dir / "lifting.json")
     today = now.astimezone(tz).date().isoformat()
@@ -875,10 +784,10 @@ def sync_hevy(
             "Lifting: STOP - %s. Recopy the token per docs/LIFE_SETUP.md; keeping the last snapshot.",
             exc,
         )
-        return False
+        return keep_last_good_or_unconnected(data_dir, "lifting.json", now)
     except Exception as exc:
         log.warning("Lifting: fetch failed (%s); keeping the last snapshot", exc)
-        return False
+        return keep_last_good_or_unconnected(data_dir, "lifting.json", now)
 
     payload = summarize_workouts(workouts, now, tz, sessions_target)
     if payload is None:
@@ -986,7 +895,7 @@ def sync_weather(
     weather_config = config.get("weather")
     if not isinstance(weather_config, dict):
         log.info("Weather: not configured; keeping last snapshot")
-        return False
+        return unconnected_snapshot(data_dir, "weather.json", now)
     existing = load_json(data_dir / "weather.json")
     if not force and existing and existing.get("sample") is False:
         try:
@@ -1003,7 +912,7 @@ def sync_weather(
     city_label = str(weather_config.get("city_label") or "").strip()
     if not city_label or latitude is None or longitude is None or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
         log.info("Weather: not configured with a valid city centre; keeping last snapshot")
-        return False
+        return unconnected_snapshot(data_dir, "weather.json", now)
     query = urllib.parse.urlencode({
         "latitude": latitude,
         "longitude": longitude,
@@ -1030,7 +939,7 @@ def sync_weather(
             "Weather: fetch failed (%s); keeping last snapshot",
             type(exc).__name__,
         )
-        return False
+        return keep_last_good_or_unconnected(data_dir, "weather.json", now)
     changed = write_if_changed(data_dir / "weather.json", payload, now)
     if changed:
         log.info("Weather: current conditions updated")
@@ -1167,7 +1076,8 @@ def git_commit_and_push(repo: Path, paths: list[Path], runner=None) -> bool:
         raise UnsafePathError(
             "refusing to push commit with non-sync paths: " + ", ".join(unsafe)
         )
-    push = run(["git", "-C", str(repo_root), "push"], check=False)
+    # Never let a feature checkout's upstream become the publication target.
+    push = run(["git", "-C", str(repo_root), "push", "origin", "HEAD:main"], check=False)
     if push.returncode != 0:
         log.error("git push failed (exit %s); changes remain committed locally", push.returncode)
         return False
@@ -1254,14 +1164,9 @@ def main(argv=None) -> int:
         changed.extend(sync_reading(data_dir, now, tz, repo=repo))
 
     if not args.skip_listening:
-        # Prefer the credential-free public profile. Private history remains
-        # available only when explicitly saved; it must not replace on-repeat
-        # semantics with a different chronology.
+        # Public Songs on repeat only; never fall back to private history.
         if media_sync.sync_public_listening(config, data_dir, now):
             changed.append(data_dir / "music.json")
-        elif not config.get("youtube_music_channel_url") and not config.get("youtube_music_channel_id"):
-            if sync_listening(config_dir / "ytmusic_headers.json", data_dir, now):
-                changed.append(data_dir / "music.json")
 
     if not args.skip_shipping:
         graph_path = data_dir / "contributions.json"

@@ -65,9 +65,10 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   good snapshot.
 - **Shipping** — public GitHub activity, fetched live in the browser from the
   public events API, with static fallback values in `_data/life/shipping.yml`.
-  Includes a daily-cached 371-day public contribution heatmap in
-  `_data/life/contributions.json`; no token or private contribution data is
-  used.
+  Includes a daily-cached 371-cell public contribution heatmap in
+  `_data/life/contributions.json`, normalized into Sunday-first weeks. Explicit
+  null-count boundary placeholders complete partial weeks without inventing
+  contributions; no token or private contribution data is used.
 - **Location** — fixed city-level tile showing Bengaluru, India with a
   locally committed static SVG map. Manual data in `_data/life/location.yml`;
   no live map requests, device position, neighbourhood detail, or exact

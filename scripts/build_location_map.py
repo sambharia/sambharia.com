@@ -37,7 +37,7 @@ SIMPLIFY_TOLERANCE = 0.0012  # degrees, roughly 130 m
 ACCENT = "#8b7cf6"
 
 
-def load_ring(source_url: str, input_path: Path | None) -> list[list[float]]:
+def load_ring(input_path: Path | None) -> list[list[float]]:
     if input_path is not None:
         data = json.loads(input_path.read_text(encoding="utf-8"))
     else:
@@ -137,7 +137,7 @@ def main() -> None:
     parser.add_argument("--output", default="assets/images/life/location-map.svg")
     parser.add_argument("--input", type=Path, default=None)
     args = parser.parse_args()
-    ring = load_ring(SOURCE_URL, args.input)
+    ring = load_ring(args.input)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(build(ring), encoding="utf-8")

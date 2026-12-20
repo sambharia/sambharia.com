@@ -16,6 +16,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import zipfile
+from datetime import date, timedelta
 from pathlib import Path
 
 log = logging.getLogger("life-sync")
@@ -218,13 +219,16 @@ def sync_public_listening(config: dict, data_dir: Path, now, opener=None) -> boo
     channel_url = str(config.get("youtube_music_channel_url") or "").strip()
     if not channel_url and re.fullmatch(r"UC[\w-]+", channel_id):
         channel_url = f"https://music.youtube.com/channel/{channel_id}"
+    from sync import keep_last_good_or_unconnected, unconnected_snapshot
+
     if not channel_url:
-        return False
+        log.info("Listening: public profile not configured; showing Not connected")
+        return unconnected_snapshot(data_dir, "music.json", now)
     try:
         payload = fetch_public_listening(channel_url, channel_id, opener=opener)
     except (ValueError, RuntimeError) as exc:
         log.warning("Listening: %s; keeping last snapshot", exc)
-        return False
+        return keep_last_good_or_unconnected(data_dir, "music.json", now)
     changed = write_if_changed(data_dir / "music.json", payload, now)
     log.info(
         "Listening: public Songs on repeat %s -> %s",
@@ -402,16 +406,70 @@ def fetch_contribution_graph(username: str, opener=None) -> dict:
         if match:
             by_id[ident]["count"] = 0 if match.group(1) == "No" else int(match.group(1).replace(",", ""))
             by_id[ident]["label"] = clean
-    days = [day for day in days if "count" in day]
-    if len(days) < 300:
-        raise ValueError("GitHub contribution graph response was incomplete")
-    for day in days:
-        day.pop("id", None)
+    return normalize_contribution_days(days, username)
+
+
+def normalize_contribution_days(raw_days: list[dict], username: str) -> dict:
+    """Return real cells in Sunday-first weeks, including tooltip-less cells.
+
+    A missing tooltip means the count is unknown, never a contribution count of
+    zero. Keeping the cell without a count preserves the public graph's shape
+    without fabricating activity.
+    """
+    by_date: dict[date, dict] = {}
+    for raw in raw_days:
+        raw_date = str(raw.get("date") or "")
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", raw_date):
+            raise ValueError("GitHub contribution graph has an invalid date")
+        try:
+            current = date.fromisoformat(raw_date)
+        except ValueError as exc:
+            raise ValueError("GitHub contribution graph has an invalid date") from exc
+        if current in by_date:
+            raise ValueError("GitHub contribution graph dates must be unique")
+        level = raw.get("level")
+        if isinstance(level, bool) or not isinstance(level, int) or not 0 <= level <= 4:
+            raise ValueError("GitHub contribution graph has an invalid level")
+        day = {"date": current.isoformat(), "level": level}
+        count = raw.get("count")
+        if count is not None:
+            if isinstance(count, bool) or not isinstance(count, int) or count < 0:
+                raise ValueError("GitHub contribution graph has an invalid count")
+            day["count"] = count
+            if raw.get("label"):
+                day["label"] = str(raw["label"])
+        by_date[current] = day
+
+    ordered_dates = sorted(by_date)
+    if (
+        len(ordered_dates) < 300
+        or len(ordered_dates) > 371
+        or ordered_dates[0].weekday() != 6
+        or any(
+            current - previous != timedelta(days=1)
+            for previous, current in zip(ordered_dates, ordered_dates[1:])
+        )
+    ):
+        raise ValueError("GitHub contribution graph must contain consecutive Sunday-first weeks")
+    # GitHub's first/last columns may be partial. Pad only those outside cells;
+    # a placeholder has no count and is never presented as activity.
+    first_week_start = ordered_dates[0]
+    final_week_end = ordered_dates[-1] + timedelta(days=6 - (ordered_dates[-1].weekday() + 1) % 7)
+    days = []
+    current = first_week_start
+    while current <= final_week_end:
+        days.append(by_date.get(current, {
+            "date": current.isoformat(),
+            "level": 0,
+            "count": None,
+            "placeholder": True,
+        }))
+        current += timedelta(days=1)
     return {
         "sample": False,
         "username": username,
         "profile_url": f"https://github.com/{username}",
-        "total": sum(day["count"] for day in days),
+        "total": sum(day["count"] for day in days if isinstance(day.get("count"), int)),
         "days": days,
     }
 
@@ -424,7 +482,17 @@ def sync_shipping_graph(config: dict, data_dir: Path, now, opener=None) -> bool:
         payload = fetch_contribution_graph(username, opener=opener)
     except (OSError, ValueError, urllib.error.URLError) as exc:
         log.warning("Shipping: contribution graph fetch failed (%s); using client/static fallback", exc)
-        return False
+        from sync import unconnected_snapshot
+
+        return unconnected_snapshot(
+            data_dir,
+            "contributions.json",
+            now,
+            username=username,
+            profile_url=f"https://github.com/{username}",
+            total=0,
+            days=[],
+        )
     changed = write_if_changed(data_dir / "contributions.json", payload, now)
     log.info("Shipping: contribution graph %s (%s days)", "updated" if changed else "unchanged", len(payload["days"]))
     return changed

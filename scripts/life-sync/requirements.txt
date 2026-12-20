@@ -1,2 +1,1 @@
-ytmusicapi>=1.10,<2
 google-auth>=2.0,<3

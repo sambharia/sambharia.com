@@ -7,6 +7,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
 ---
 
 {% assign life = site.data.life %}
+{% assign fitness_today = site.time | date: "%Y-%m-%d" %}
 {% assign reading_pct = life.reading.progress_pct %}
 {% assign visited_count = life.location.visited | size %}
 {% assign steps_peak = life.fitness.week_peaks.steps | default: 1 %}
@@ -70,7 +71,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
               <circle class="fitness-ring-progress" cx="80" cy="80" r="34" pathLength="100" stroke-dasharray="{{ distance_pct }} 100"></circle>
             </g>
           </svg>
-          <span class="fitness-rings-caption" aria-hidden="true">Today</span>
+          <span class="fitness-rings-caption" aria-hidden="true">{% if life.fitness.today_date == fitness_today %}Today{% else %}Latest{% endif %}</span>
         </div>
         <ul class="fitness-goals">
           <li class="fitness-goal fitness-goal--steps">
@@ -100,12 +101,16 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       </div>
       <div class="bar-chart bar-chart--fitness" role="img" aria-label="Weekly Steps, Active Energy, and Walking/Running Distance. Each metric is scaled to its own weekly maximum; hover or focus a bar for its value and date.">
         {% for day in life.fitness.week %}
-          {% assign steps_h = day.value | times: 100.0 | divided_by: steps_peak | round %}
+          {% assign steps_h = day.value | default: 0 | times: 100.0 | divided_by: steps_peak | round %}
           {% assign energy_h = day.active_energy_kcal | default: 0 | times: 100.0 | divided_by: energy_peak | round %}
           {% assign distance_h = day.distance_km | default: 0 | times: 100.0 | divided_by: distance_peak | round %}
           <div class="bar-col{% if forloop.index0 == life.fitness.today_index %} is-today{% endif %}">
             <div class="bar-track fitness-bar-group">
-              <span class="fitness-bar fitness-bar--steps{% if day.value == 0 %} is-empty{% endif %}" style="height: {{ steps_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.value }} steps" title="{{ day.date }} · {{ day.value }} steps" data-tooltip="{{ day.date }} · {{ day.value }} steps"></span>
+              {% if day.value == nil %}
+                <span class="fitness-bar fitness-bar--steps is-unavailable" style="height: 0%;" tabindex="0" role="img" aria-label="{{ day.date }}: Steps unavailable" title="{{ day.date }} · Steps unavailable" data-tooltip="{{ day.date }} · Steps unavailable"></span>
+              {% else %}
+                <span class="fitness-bar fitness-bar--steps{% if day.value == 0 %} is-empty{% endif %}" style="height: {{ steps_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.value }} steps" title="{{ day.date }} · {{ day.value }} steps" data-tooltip="{{ day.date }} · {{ day.value }} steps"></span>
+              {% endif %}
               {% if day.active_energy_kcal != nil %}<span class="fitness-bar fitness-bar--active-energy{% if day.active_energy_kcal == 0 %} is-empty{% endif %}" style="height: {{ energy_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.active_energy_kcal }} kilocalories Active Energy" title="{{ day.date }} · {{ day.active_energy_kcal }} kcal Active Energy" data-tooltip="{{ day.date }} · {{ day.active_energy_kcal }} kcal Active Energy"></span>{% endif %}
               {% if day.distance_km != nil %}<span class="fitness-bar fitness-bar--distance{% if day.distance_km == 0 %} is-empty{% endif %}" style="height: {{ distance_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.distance_km }} kilometres Walking/Running Distance" title="{{ day.date }} · {{ day.distance_km }} km Walking/Running Distance" data-tooltip="{{ day.date }} · {{ day.distance_km }} km Walking/Running Distance"></span>{% endif %}
             </div>
@@ -115,13 +120,13 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       </div>
       <div class="tile-foot fitness-foot">
         <span><strong>{{ life.fitness.streak_days }}</strong>-day Steps streak</span>
-        <span>{{ life.fitness.today_date | date: "%b %-d" }} totals</span>
+        <span>{{ life.fitness.today_date | date: "%b %-d" }} latest totals</span>
         <span class="fitness-chart-note">Weekly bars use a separate scale for each metric</span>
       </div>
     {% endif %}
   </article>
 
-  <article class="tile tile--music" id="music-card" style="--art-a: {{ life.music.art_from | default: '#ff9966' }}; --art-b: {{ life.music.art_to | default: '#5b3df5' }};">
+  <article class="tile tile--music{% if life.music.sample %} tile--unconnected{% endif %}" id="music-card" style="--art-a: {{ life.music.art_from | default: '#ff9966' }}; --art-b: {{ life.music.art_to | default: '#5b3df5' }};">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>
@@ -132,6 +137,13 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
         <span id="music-status-text">Songs on repeat · YouTube Music</span>
       </a>
     </header>
+    {% if life.music.sample %}
+      <div class="tile-empty">
+        <span class="tile-chip chip-soft">Not connected</span>
+        <h3>Public Listening not connected</h3>
+        <p>Songs on repeat will appear here when the public YouTube Music profile is configured.</p>
+      </div>
+    {% else %}
     <div class="music-main">
       <div class="album-art">
         <div class="vinyl" aria-hidden="true"><span class="vinyl-label"></span></div>
@@ -164,18 +176,24 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
         {% endfor %}
       </ol>
     </div>
+    {% endif %}
   </article>
 
-  <article class="tile tile--lifting">
+  <article class="tile tile--lifting{% if life.lifting.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5v11M3.5 9v5M17.5 6.5v11M20.5 9v5M6.5 12h11"></path><path d="M1.5 10.5v2M22.5 10.5v2"></path></svg>
         Lifting
       </h2>
-      <span class="tile-chip {% if life.lifting.volume_delta_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
-        {% if life.lifting.volume_delta_pct > 0 %}+{% endif %}{{ life.lifting.volume_delta_pct }}% vs last week
-      </span>
+      <span class="tile-chip chip-soft">{% if life.lifting.sample %}Not connected{% else %}{% if life.lifting.volume_delta_pct > 0 %}+{% endif %}{{ life.lifting.volume_delta_pct }}% vs last week{% endif %}</span>
     </header>
+    {% if life.lifting.sample %}
+      <div class="tile-empty">
+        <span class="tile-chip chip-soft">Not connected</span>
+        <h3>Hevy not connected</h3>
+        <p>Weekly workouts will appear after the local Hevy sync is configured.</p>
+      </div>
+    {% else %}
     <div class="lifting-main">
       <div>
         <span class="big-number" data-format="number">{{ life.lifting.volume_week_kg }}</span><span class="unit">kg</span>
@@ -193,9 +211,9 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     <div class="bar-chart bar-chart--lifting" role="img" aria-label="Weight lifted per day this week">
       {% for day in life.lifting.week %}
         {% assign h = day.value | times: 100.0 | divided_by: lifting_peak | round %}
-        <div class="bar-col{% if forloop.index0 == life.lifting.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}" title="{{ day.value }} kg lifted on {{ day.day }}" data-tooltip="{{ day.value }} kg lifted on {{ day.day }}">
+        <div class="bar-col{% if forloop.index0 == life.lifting.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}">
           <div class="bar-track">
-            <span class="bar-fill" style="height: {{ h }}%;"></span>
+            <span class="bar-fill" style="height: {{ h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.value }} kg lifted" title="{{ day.date }} · {{ day.value }} kg lifted" data-tooltip="{{ day.date }} · {{ day.value }} kg lifted"></span>
           </div>
           <span class="bar-label">{{ day.day }}</span>
         </div>
@@ -205,9 +223,10 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       <span><strong>{{ life.lifting.last_workout.name }}</strong> &middot; {{ life.lifting.last_workout.date }} &middot; {{ life.lifting.last_workout.duration_min }} min</span>
       <span class="pr-badge">PR {{ life.lifting.personal_best.exercise }} {{ life.lifting.personal_best.weight_kg }}kg &times; {{ life.lifting.personal_best.reps }}</span>
     </div>
+    {% endif %}
   </article>
 
-  <article class="tile tile--reading">
+  <article class="tile tile--reading{% if life.reading.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"></path><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2Z"></path></svg>
@@ -221,6 +240,13 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
         {% endif %}
       </span>
     </header>
+    {% if life.reading.sample %}
+      <div class="tile-empty">
+        <span class="tile-chip chip-soft">Not connected</span>
+        <h3>Apple Books not connected</h3>
+        <p>Current Reading progress will appear after the local Apple Books sync is configured.</p>
+      </div>
+    {% else %}
     <div class="book-row">
       <div class="book-cover{% if life.reading.cover_url %} has-cover{% endif %}">
         {% if life.reading.cover_url %}<img src="{{ life.reading.cover_url | relative_url }}" alt="Cover of {{ life.reading.title | escape }}" loading="lazy">{% else %}<span class="book-cover-mark" aria-hidden="true"></span><span class="book-cover-ribbon" aria-hidden="true"></span>{% endif %}
@@ -240,6 +266,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     <div class="tile-foot">
       {% if life.reading.last_opened %}Last opened <strong>{{ life.reading.last_opened | date: "%b %-d" }}</strong>{% else %}Synced from Apple Books{% endif %}
     </div>
+    {% endif %}
   </article>
 
   <article class="tile tile--theme" aria-labelledby="theme-card-label">
@@ -269,7 +296,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     </div>
   </article>
 
-  <article class="tile tile--shipping">
+  <article class="tile tile--shipping{% if life.contributions.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"></path></svg>
@@ -277,6 +304,13 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       </h2>
       <a class="tile-chip chip-link" href="https://github.com/{{ life.shipping.github_username }}" target="_blank" rel="noopener">@{{ life.shipping.github_username }}</a>
     </header>
+    {% if life.contributions.sample %}
+      <div class="tile-empty">
+        <span class="tile-chip chip-soft">Not connected</span>
+        <h3>Public contributions not connected</h3>
+        <p>Public GitHub activity will appear after the contribution sync succeeds.</p>
+      </div>
+    {% else %}
     <div class="shipping-main">
       <span class="big-number big-number--md" data-shipping="events" data-format="number">{{ life.shipping.events_this_week }}</span>
       <span class="unit">public events this week</span>
@@ -293,16 +327,24 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       </div>
       <p class="shipping-msg" data-shipping="message">{{ life.shipping.latest_message }}</p>
     </div>
+    {% endif %}
   </article>
 
-  <article class="tile tile--x">
+  <article class="tile tile--x{% if life.x.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M4 4l16 16M20 4L4 20"></path></svg>
         X
       </h2>
-      <a class="tile-chip chip-link" href="https://x.com/{{ life.x.handle }}" target="_blank" rel="noopener">@{{ life.x.handle }}</a>
+      {% if life.x.sample %}<span class="tile-chip chip-soft">Not connected</span>{% else %}<a class="tile-chip chip-link" href="https://x.com/{{ life.x.handle }}" target="_blank" rel="noopener">@{{ life.x.handle }}</a>{% endif %}
     </header>
+    {% if life.x.sample %}
+      <div class="tile-empty">
+        <span class="tile-chip chip-soft">Not connected</span>
+        <h3>X analytics not connected</h3>
+        <p>Real analytics will appear after the local X sync is configured.</p>
+      </div>
+    {% else %}
     <div class="analytics-main">
       <span class="big-number big-number--md" data-format="number">{{ life.x.impressions }}</span>
       <span class="unit">impressions &middot; {{ life.x.period_days }}d</span>
@@ -313,7 +355,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     <div class="spark-chart" role="img" aria-label="Impressions on X posts published per day over the last {{ life.x.period_days }} days">
       {% for day in life.x.daily %}
         {% assign h = day.views | times: 100.0 | divided_by: x_peak | round %}
-        <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" title="{{ day.date }} · {{ day.views }} impressions" data-tooltip="{{ day.date }} · {{ day.views }} impressions"></span>
+        <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.views }} impressions" title="{{ day.date }} · {{ day.views }} impressions" data-tooltip="{{ day.date }} · {{ day.views }} impressions"></span>
       {% endfor %}
     </div>
     <div class="analytics-stats">
@@ -327,6 +369,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       <span class="analytics-top-text">{{ life.x.top_post.text }}</span>
       <span class="analytics-top-metric">{{ life.x.top_post.impressions }} impr.</span>
     </div>
+    {% endif %}
     {% endif %}
   </article>
 
@@ -359,7 +402,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
       <div class="spark-chart" role="img" aria-label="sambharia.com pageviews per day over the last {{ life.site.period_days }} days">
         {% for day in life.site.daily %}
           {% assign h = day.views | times: 100.0 | divided_by: site_peak | round %}
-          <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" title="{{ day.date }} · {{ day.views }} pageviews" data-tooltip="{{ day.date }} · {{ day.views }} pageviews"></span>
+          <span class="spark-bar{% if day.views == 0 %} is-empty{% endif %}" style="height: {{ h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.views }} pageviews" title="{{ day.date }} · {{ day.views }} pageviews" data-tooltip="{{ day.date }} · {{ day.views }} pageviews"></span>
         {% endfor %}
       </div>
       <div class="analytics-stats">
