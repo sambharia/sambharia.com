@@ -549,8 +549,9 @@ body.life-body {
   grid-column: span 5;
 }
 
-.tile--places {
+.tile--location {
   grid-column: span 7;
+  grid-row: span 2;
 }
 
 .tile--uses,
@@ -1582,176 +1583,99 @@ a.music-link:visited {
 }
 
 // ---------------------------------------------------------------------------
-// Places
+// Location
 // ---------------------------------------------------------------------------
 
-.places-body {
+.location-body {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 220px;
+  flex: 1;
+  grid-template-columns: minmax(0, 1.5fr) minmax(150px, 0.8fr);
   align-items: center;
   gap: 22px;
-  margin-top: 2px;
 }
 
-.places-map {
+.location-map {
   min-width: 0;
-}
+  overflow: hidden;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: var(--surface-2);
 
-.life-map {
-  display: block;
-  width: 100%;
-  height: auto;
-  overflow: visible;
-
-  .map-land {
-    fill: var(--surface-3);
-    stroke: var(--border);
-    stroke-width: 0.45;
-    stroke-linejoin: round;
-  }
-
-  .map-visited {
-    fill: var(--accent);
-    opacity: 0.78;
-    stroke: var(--surface);
-    stroke-width: 0.8;
-    stroke-linejoin: round;
-  }
-
-  .map-home {
-    fill: var(--green);
-    opacity: 0.95;
-    stroke: var(--surface);
-    stroke-width: 0.9;
-    stroke-linejoin: round;
-  }
-
-  .map-route {
-    fill: none;
-    stroke: var(--ink-muted);
-    stroke-width: 1.1;
-    stroke-dasharray: 2 4;
-    stroke-linecap: round;
-    opacity: 0.7;
-  }
-
-  .map-pin-halo {
-    fill: var(--surface);
-    opacity: 0.92;
-  }
-
-  .map-pin-dot {
-    fill: var(--accent);
-  }
-
-  .map-pin--home .map-pin-dot {
-    fill: var(--green);
-  }
-
-  .map-label {
-    font-size: 12px;
-    font-weight: 650;
-    fill: var(--ink-soft);
-    paint-order: stroke;
-    stroke: var(--surface);
-    stroke-width: 3.5px;
-    stroke-linejoin: round;
-  }
-
-  .map-pin--home .map-label {
-    fill: var(--ink);
+  img {
+    display: block;
+    width: 100%;
+    height: auto;
+    aspect-ratio: 21 / 16;
+    object-fit: cover;
   }
 }
 
-.places-list {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
+.location-city {
   margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.place {
-  display: flex;
-  align-items: center;
-  gap: 11px;
-  margin: 0;
-  padding: 10px 11px;
-  border: 1px solid transparent;
-  border-radius: 13px;
-  background: transparent;
-  transition: background-color 0.18s ease, border-color 0.18s ease;
-}
-
-@media (hover: hover) {
-  .place:hover {
-    background: var(--surface-2);
-    border-color: var(--border);
-  }
-}
-
-.place--home {
-  background: var(--green-soft);
-
-  &:hover {
-    background: var(--green-soft);
-    border-color: transparent;
-  }
-}
-
-.place-pin {
-  flex-shrink: 0;
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 0 4px var(--accent-soft);
-}
-
-.place--home .place-pin {
-  background: var(--green);
-  box-shadow: 0 0 0 4px rgba(74, 222, 128, 0.16);
-}
-
-.place-text {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-
-.place-name {
-  font-size: 0.83rem;
-  font-weight: 650;
-  line-height: 1.25;
+  padding: 12px 16px 2px;
+  font-size: clamp(1.35rem, 3vw, 2rem);
+  font-weight: 680;
+  line-height: 1.15;
+  letter-spacing: -0.035em;
   color: var(--ink);
 }
 
-.place-note {
-  margin-top: 1px;
-  overflow: hidden;
-  font-size: 0.66rem;
-  line-height: 1.3;
+.location-attribution {
+  display: block;
+  padding: 5px 16px 12px;
+  border-bottom: 0;
+  font-size: 0.58rem;
+  line-height: 1.4;
   color: var(--ink-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  text-decoration: none;
+
+  &:hover {
+    color: var(--ink) !important;
+  }
+
+  &::after {
+    content: "";
+  }
 }
 
-.place-code {
-  flex-shrink: 0;
-  margin-left: auto;
-  padding: 2px 5px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.6rem;
-  letter-spacing: 0.08em;
-  color: var(--ink-muted);
+.location-travel {
+  min-width: 0;
+
+  .mini-label {
+    margin-bottom: 10px;
+  }
 }
 
-.place--home .place-code {
-  border-color: transparent;
-  color: var(--green);
+.location-visited {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+
+  li {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 11px;
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    background: var(--surface-2);
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--ink-soft);
+
+    &::before {
+      content: "";
+      flex-shrink: 0;
+      width: 6px;
+      height: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      box-shadow: 0 0 0 3px var(--accent-soft);
+    }
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1950,7 +1874,7 @@ a.music-link:visited {
 
   .tile--steps,
   .tile--music,
-  .tile--places,
+  .tile--location,
   .tile--shipping {
     grid-column: span 6;
     grid-row: auto;
@@ -1983,15 +1907,9 @@ a.music-link:visited {
     grid-column: span 2;
   }
 
-  .places-body {
-    grid-template-columns: 1fr;
+  .location-body {
+    grid-template-columns: minmax(0, 1.5fr) minmax(150px, 1fr);
     gap: 16px;
-  }
-
-  .places-list {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
   }
 }
 
@@ -2054,22 +1972,17 @@ a.music-link:visited {
     height: 94px;
   }
 
-  .places-body {
+  .location-body {
     grid-template-columns: 1fr;
     gap: 16px;
   }
 
-  .life-map .map-label {
-    display: none;
-  }
-
-  .places-list {
+  .location-visited {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 6px;
   }
 
-  .place {
-    padding: 9px;
+  .location-visited li {
+    padding: 10px;
   }
 }

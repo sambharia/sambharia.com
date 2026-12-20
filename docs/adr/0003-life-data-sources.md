@@ -18,7 +18,7 @@ risk. The user does not want to pay for subscriptions and uses an iPhone
 | **Lifting** | Hevy local web API fetch using copied Bearer token, once/day; free CSV import fallback | daily | Unofficial; stop on 401/403; re-copy token when expired |
 | **Reading** | Apple Books local SQLite DB (read-only) + local EPUB cover | hourly | Local Mac only; reflects books synced to the Mac; no book text published |
 | **Shipping** | Public GitHub events API + daily-cached public contribution graph | live / daily | Public only; no token; events rate-limited per IP |
-| **Places** | Manual `_data/life/places.yml` + generated SVG map | manual | No API |
+| **Location** | Manual city-level `_data/life/location.yml` + committed static SVG map | manual | Bengaluru, India only; no live map, device position, or exact location |
 
 Rejected alternatives:
 

@@ -3,12 +3,12 @@ layout: life
 title: Life, lately
 id: life
 permalink: /life/
-description: "A small window into Siddharth's days — steps, lifting, reading, listening, shipping, and the places he's been."
+description: "A small window into Siddharth's days — steps, lifting, reading, listening, shipping, and life in Bengaluru."
 ---
 
 {% assign life = site.data.life %}
 {% assign reading_pct = life.reading.progress_pct %}
-{% assign places_count = life.places.countries | size %}
+{% assign visited_count = life.location.visited | size %}
 {% assign steps_peak = life.steps.week | map: "value" | sort | last %}
 {% if steps_peak == nil or steps_peak == 0 %}{% assign steps_peak = 1 %}{% endif %}
 {% assign lifting_peak = life.lifting.week | map: "value" | sort | last %}
@@ -326,30 +326,28 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
     {% endif %}
   </article>
 
-  <article class="tile tile--places">
+  <article class="tile tile--location" aria-labelledby="location-card-label">
     <header class="tile-head">
-      <h2 class="tile-label">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z"></path></svg>
-        Places
+      <h2 class="tile-label" id="location-card-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path><circle cx="12" cy="10" r="2.5"></circle></svg>
+        Location
       </h2>
-      <span class="tile-chip chip-soft">{{ places_count }} countries &middot; home is India</span>
+      <span class="tile-chip chip-soft">City level</span>
     </header>
-    <div class="places-body">
-      <div class="places-map">
-        {% include life-map.svg %}
+    <div class="location-body">
+      <div class="location-map">
+        <img src="{{ life.location.map | relative_url }}" alt="{{ life.location.map_alt | escape }}" loading="lazy" width="420" height="320">
+        <p class="location-city">{{ life.location.display }}</p>
+        <a class="location-attribution" href="{{ life.location.attribution_url }}" target="_blank" rel="noopener">{{ life.location.attribution }}</a>
       </div>
-      <ul class="places-list">
-        {% for place in life.places.countries %}
-          <li class="place{% if place.home %} place--home{% endif %}">
-            <span class="place-pin" aria-hidden="true"></span>
-            <span class="place-text">
-              <span class="place-name">{{ place.label }}</span>
-              <span class="place-note">{{ place.note }}{% if place.name != place.label %} &middot; {{ place.name }}{% endif %}</span>
-            </span>
-            <span class="place-code">{{ place.code }}</span>
-          </li>
-        {% endfor %}
-      </ul>
+      <div class="location-travel">
+        <h3 class="mini-label">Visited &middot; {{ visited_count }} countries</h3>
+        <ul class="location-visited">
+          {% for country in life.location.visited %}
+            <li>{{ country.name }}</li>
+          {% endfor %}
+        </ul>
+      </div>
     </div>
   </article>
 

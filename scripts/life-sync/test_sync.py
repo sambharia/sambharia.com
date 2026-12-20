@@ -1882,7 +1882,7 @@ class AutoPublishSafetyTests(unittest.TestCase):
         (work / "docs/note.md").write_text("local docs edit\n", encoding="utf-8")
         (work / "scripts/life-sync/sync.py").write_text("# local code edit\n", encoding="utf-8")
         (work / "notes.txt").write_text("private notes\n", encoding="utf-8")
-        (work / "_data/life/places.yml").write_text("countries: []\n", encoding="utf-8")
+        (work / "_data/life/location.yml").write_text("visited: []\n", encoding="utf-8")
         run_git(work, "add", "docs/note.md")
         # Sync-owned outputs.
         (work / "_data/life/reading.json").write_text('{"title": "New"}\n', encoding="utf-8")
@@ -1918,8 +1918,8 @@ class AutoPublishSafetyTests(unittest.TestCase):
         )
         self.assertEqual((work / "notes.txt").read_text(encoding="utf-8"), "private notes\n")
         self.assertEqual(
-            (work / "_data/life/places.yml").read_text(encoding="utf-8"),
-            "countries: []\n",
+            (work / "_data/life/location.yml").read_text(encoding="utf-8"),
+            "visited: []\n",
         )
         staged = run_git(work, "diff", "--cached", "--name-only").stdout.split()
         self.assertEqual(staged, ["docs/note.md"])
@@ -1930,7 +1930,7 @@ class AutoPublishSafetyTests(unittest.TestCase):
         self.assertIn(" M README.md", status)
         self.assertIn("M  docs/note.md", status)
         self.assertIn("?? notes.txt", status)
-        self.assertIn("?? _data/life/places.yml", status)
+        self.assertIn("?? _data/life/location.yml", status)
 
     def test_auto_publish_is_noop_when_owned_files_are_unchanged(self):
         work, origin = make_git_repo(self.root)
@@ -1954,7 +1954,7 @@ class AutoPublishSafetyTests(unittest.TestCase):
             work / "README.md",
             work / "scripts/life-sync/sync.py",
             work / "docs/note.md",
-            work / "_data/life/places.yml",
+            work / "_data/life/location.yml",
             work / "_data/life/nested/reading.json",
             work / "assets/images/life/other.jpg",
             work / "_data/life/../../../outside.txt",
@@ -2160,9 +2160,11 @@ class RepoIntegrationTests(unittest.TestCase):
             "tile--shipping",
             "tile--x",
             "tile--site",
-            "tile--places",
+            "tile--location",
         ]:
             self.assertIn(cls, text)
+        self.assertNotIn("tile--places", text)
+        self.assertNotIn("life.places", text)
         for removed in [
             "life-kicker",
             "life-lede",
@@ -2172,6 +2174,116 @@ class RepoIntegrationTests(unittest.TestCase):
             "LIFE DASHBOARD SAMPLE DATA",
         ]:
             self.assertNotIn(removed, text)
+
+    def test_location_data_contract_is_city_level(self):
+        path = self.ROOT / "_data/life/location.yml"
+        self.assertTrue(path.is_file(), "_data/life/location.yml")
+        text = path.read_text(encoding="utf-8")
+        for needle in [
+            'city: "Bengaluru"',
+            'country: "India"',
+            'display: "Bengaluru, India"',
+            'map: "/assets/images/life/location-map.svg"',
+            "attribution:",
+            "visited:",
+        ]:
+            self.assertIn(needle, text)
+        for country in ("India", "Japan", "Thailand", "UAE"):
+            self.assertIn(country, text)
+        lowered = text.lower()
+        for banned in (
+            "hsr",
+            "layout",
+            "latitude",
+            "longitude",
+            "lat:",
+            "lon:",
+            "gps",
+            "coordinates",
+        ):
+            self.assertNotIn(banned, lowered)
+
+    def test_location_tile_shows_city_map_and_visited_countries(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--location".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "Location tile missing from /life")
+        tile = match.group(0)
+        for needle in [
+            "Location",
+            "{{ life.location.display",
+            "{{ life.location.map",
+            "{{ life.location.map_alt",
+            "{{ life.location.attribution",
+            "{{ life.location.attribution_url",
+            "life.location.visited",
+            'alt="',
+            "Visited",
+        ]:
+            self.assertIn(needle, tile)
+        for banned in ["life.places", "life-map.svg", "Places", "geo"]:
+            self.assertNotIn(banned, tile)
+
+    def test_location_map_asset_is_local_static_and_privacy_safe(self):
+        asset = self.ROOT / "assets/images/life/location-map.svg"
+        self.assertTrue(asset.is_file(), "local city-level map SVG missing")
+        svg = asset.read_text(encoding="utf-8")
+        self.assertIn("<svg", svg)
+        self.assertIn('role="img"', svg)
+        self.assertIn("<title", svg)
+        self.assertIn("viewBox=", svg)
+        without_ns = svg.replace('xmlns="http://www.w3.org/2000/svg"', "")
+        self.assertNotIn("http", without_ns.lower())
+        lowered = svg.lower()
+        for banned in [
+            "<script",
+            "<image",
+            "<foreignobject",
+            "data:image",
+            "hsr",
+            "latitude",
+            "longitude",
+            "geolocation",
+            "google.com/maps",
+            "maps.googleapis",
+            "mapbox",
+            "staticmap",
+            "tile.openstreetmap",
+        ]:
+            self.assertNotIn(banned, lowered)
+
+    def test_places_tile_world_map_and_neighbourhood_detail_are_gone(self):
+        root = self.ROOT
+        self.assertFalse((root / "_data/life/places.yml").exists())
+        self.assertFalse((root / "_includes/life-map.svg").exists())
+        self.assertFalse((root / "scripts/build_places_map.py").exists())
+        self.assertFalse((root / "assets/images/life/life-map.svg").exists())
+        scss = (root / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertNotIn("tile--places", scss)
+        self.assertNotIn(".life-map", scss)
+        self.assertIn(".tile--location", scss)
+
+        public_texts = [
+            root / "_pages/life.md",
+            root / "_data/life/location.yml",
+            root / "assets/images/life/location-map.svg",
+        ]
+        for path in public_texts:
+            lowered = path.read_text(encoding="utf-8").lower()
+            for banned in [
+                "hsr",
+                "hsr layout",
+                "navigator.geolocation",
+                "getcurrentposition",
+                "google.com/maps",
+                "maps.googleapis",
+                "staticmap",
+                "mapbox",
+                "tile.openstreetmap",
+                "openstreetmap.org/export",
+            ]:
+                self.assertNotIn(banned, lowered, f"{banned} found in {path}")
 
     def test_public_data_files_are_aggregated_and_not_samples_only(self):
         data_dir = self.ROOT / "_data/life"
