@@ -20,19 +20,10 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
 
 <div class="life-head">
   <div class="life-head-bar">
-    <span class="life-updated">Snapshot &middot; {{ site.time | date: "%b %-d, %Y" }}</span>
-    <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Dark mode">
-      <span class="theme-track" aria-hidden="true">
-        <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
-          <circle cx="12" cy="12" r="4"></circle>
-          <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
-        </svg>
-        <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path>
-        </svg>
-        <span class="theme-knob"></span>
-      </span>
-    </button>
+    <span class="life-updated">
+      <span class="life-pulse" aria-hidden="true"></span>
+      Snapshot &middot; {{ site.time | date: "%b %-d, %Y" }}
+    </span>
   </div>
   <h1 class="life-title">Life, lately.</h1>
 </div>
@@ -86,9 +77,9 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18V5l10-2v13"></path><circle cx="6" cy="18" r="3"></circle><circle cx="16" cy="16" r="3"></circle></svg>
         Listening
       </h2>
-      <a class="now-playing music-source-link" id="music-status" href="{{ life.music.channel_url | default: 'https://music.youtube.com' }}" target="_blank" rel="noopener">
-        <span class="eq" aria-hidden="true"><i></i><i></i><i></i></span>
-        <span id="music-status-text">{% if life.music.history_kind == 'on_repeat' %}On repeat · YouTube Music{% else %}{% if life.music.is_playing %}Now playing · YouTube Music{% else %}Last played · YouTube Music{% endif %}{% endif %}</span>
+      <a class="music-status music-source-link" id="music-status" href="{{ life.music.channel_url | default: 'https://music.youtube.com' }}" target="_blank" rel="noopener">
+        <svg class="music-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4M3 11v-1a4 4 0 0 1 4-4h14M7 22l-4-4 4-4M21 13v1a4 4 0 0 1-4 4H3"></path></svg>
+        <span id="music-status-text">Songs on repeat · YouTube Music</span>
       </a>
     </header>
     <div class="music-main">
@@ -110,7 +101,7 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
       </div>
     </div>
     <div class="recent">
-      <p class="mini-label">{% if life.music.history_kind == 'on_repeat' %}Songs on repeat{% else %}Recently played{% endif %}</p>
+      <p class="mini-label">On repeat</p>
       <ol class="recent-list" id="recent-list">
         {% for track in life.music.recent %}
           <li>
@@ -198,6 +189,33 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
     </div>
     <div class="tile-foot">
       {% if life.reading.last_opened %}Last opened <strong>{{ life.reading.last_opened | date: "%b %-d" }}</strong>{% else %}Synced from Apple Books{% endif %}
+    </div>
+  </article>
+
+  <article class="tile tile--theme" aria-labelledby="theme-card-label">
+    <header class="tile-head">
+      <h2 class="tile-label" id="theme-card-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path></svg>
+        Theme
+      </h2>
+    </header>
+    <div class="theme-body">
+      <div class="theme-copy">
+        <p class="theme-state" id="theme-state">Dark</p>
+        <p class="theme-hint">Saved on this device</p>
+      </div>
+      <button class="theme-toggle" id="theme-toggle" type="button" role="switch" aria-checked="true" aria-label="Switch to light theme">
+        <span class="theme-track" aria-hidden="true">
+          <svg class="icon icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <circle cx="12" cy="12" r="4"></circle>
+            <path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"></path>
+          </svg>
+          <svg class="icon icon-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8Z"></path>
+          </svg>
+          <span class="theme-knob"></span>
+        </span>
+      </button>
     </div>
   </article>
 

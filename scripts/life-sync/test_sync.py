@@ -1919,6 +1919,92 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertGreaterEqual(len(graph["days"]), 365)
         self.assertTrue((self.ROOT / reading["cover_url"].lstrip("/")).is_file())
 
+    def test_theme_bootstrap_defaults_to_dark_before_styles(self):
+        head = (self.ROOT / "_includes/head.html").read_text(encoding="utf-8")
+        bootstrap_start = head.find('localStorage.getItem("life-theme")')
+        self.assertGreater(bootstrap_start, -1)
+        self.assertLess(bootstrap_start, head.find("styles.css"))
+        script = head[bootstrap_start : head.find("</script>", bootstrap_start)]
+        self.assertIn('setAttribute("data-theme"', script)
+        self.assertIn('"dark"', script)
+        self.assertNotIn("prefers-color-scheme", script)
+
+    def test_theme_toggle_lives_in_accessible_tile(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        head_block = page[
+            page.find('<div class="life-head"') : page.find('<div class="bento"')
+        ]
+        self.assertNotIn("theme-toggle", head_block)
+
+        match = re.search(
+            r'<article class="tile tile--theme[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match)
+        tile = match.group(0)
+        for needle in [
+            'role="switch"',
+            "aria-checked=",
+            'id="theme-toggle"',
+            "theme-state",
+            "Theme",
+        ]:
+            self.assertIn(needle, tile)
+
+        js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8")
+        for needle in [
+            'localStorage.getItem("life-theme")',
+            'localStorage.setItem("life-theme"',
+            'setAttribute("data-theme"',
+        ]:
+            self.assertIn(needle, js)
+
+    def test_life_uses_starfield_glass_design_with_light_theme(self):
+        layout = (self.ROOT / "_layouts/life.html").read_text(encoding="utf-8")
+        self.assertIn("life-starfield", layout)
+        self.assertIn('aria-hidden="true"', layout)
+
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertIn("star-layer", scss)
+        self.assertIn("star-nebula", scss)
+        self.assertIn("backdrop-filter", scss)
+        self.assertIn(':root[data-theme="light"]', scss)
+        self.assertIn(':root[data-theme="dark"]', scss)
+
+        root = re.search(r"(?m)^:root \{(.*?)^\}", scss, re.DOTALL).group(1)
+        self.assertIn("color-scheme: dark", root)
+        light = re.search(
+            r'(?m)^:root\[data-theme="light"\] \{(.*?)^\}', scss, re.DOTALL
+        ).group(1)
+        self.assertIn("color-scheme: light", light)
+
+    def test_listening_copy_is_songs_on_repeat_only(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8").lower()
+        for banned in ["last played", "recently played", "now playing"]:
+            self.assertNotIn(banned, page)
+        self.assertIn("songs on repeat", page)
+        self.assertIn("30-sec preview", page)
+        for retained in [
+            "music-play",
+            "album-cover",
+            "life.music.artist_url",
+            "life.music.album_url",
+        ]:
+            self.assertIn(retained, page)
+
+        js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8").lower()
+        for banned in ["last played", "recently played", "now playing"]:
+            self.assertNotIn(banned, js)
+
+    def test_life_grid_is_responsive_and_ready_for_more_tiles(self):
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        bento = re.search(r"\.bento \{(.*?)\}", scss, re.DOTALL).group(1)
+        self.assertIn("repeat(12", bento)
+        self.assertIn("overflow-x", scss)
+
+        mobile = scss.split("@media (max-width: 680px)", 1)[1]
+        self.assertIn("grid-template-columns: 1fr", mobile)
+        self.assertIn("grid-column: 1 / -1", mobile)
+
     def test_setup_assets_exist(self):
         root = self.ROOT
         for rel in [

@@ -36,25 +36,24 @@
   }
 
   // -------------------------------------------------------------------------
-  // Theme toggle (persisted; respects system preference until toggled)
+  // Theme toggle tile (dark by default; choice persisted in localStorage)
   // -------------------------------------------------------------------------
   var root = document.documentElement;
   var toggle = document.getElementById("theme-toggle");
-  var systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+  var themeState = document.getElementById("theme-state");
 
   function currentTheme() {
-    var attr = root.getAttribute("data-theme");
-    if (attr === "dark" || attr === "light") return attr;
-    return systemDark.matches ? "dark" : "light";
+    return root.getAttribute("data-theme") === "light" ? "light" : "dark";
   }
 
   function syncToggle() {
-    if (!toggle) return;
     var isDark = currentTheme() === "dark";
+    if (themeState) themeState.textContent = isDark ? "Dark" : "Light";
+    if (!toggle) return;
     toggle.setAttribute("aria-checked", isDark ? "true" : "false");
     toggle.setAttribute(
       "aria-label",
-      isDark ? "Switch to light mode" : "Switch to dark mode"
+      isDark ? "Switch to light theme" : "Switch to dark theme"
     );
   }
 
@@ -69,18 +68,13 @@
   }
 
   if (toggle) {
-    applyTheme(currentTheme(), false);
+    var savedTheme = null;
+    try {
+      savedTheme = localStorage.getItem("life-theme");
+    } catch (e) {}
+    applyTheme(savedTheme === "light" ? "light" : "dark", false);
     toggle.addEventListener("click", function () {
       applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
-    });
-    systemDark.addEventListener("change", function (event) {
-      var saved = null;
-      try {
-        saved = localStorage.getItem("life-theme");
-      } catch (e) {}
-      if (saved !== "light" && saved !== "dark") {
-        applyTheme(event.matches ? "dark" : "light", false);
-      }
     });
   }
 

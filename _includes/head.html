@@ -143,17 +143,17 @@
   </script>
   {% endif %}
 
-  <!-- Theme bootstrap for the life dashboard (avoid light/dark flash) -->
+  <!-- Theme bootstrap for the life dashboard (dark default, no flash) -->
   {% if page.layout == "life" %}
   <script>
     (function () {
       try {
         var saved = localStorage.getItem("life-theme");
-        var theme = saved === "light" || saved === "dark"
-          ? saved
-          : (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+        var theme = saved === "light" ? "light" : "dark";
         document.documentElement.setAttribute("data-theme", theme);
-      } catch (e) {}
+      } catch (e) {
+        document.documentElement.setAttribute("data-theme", "dark");
+      }
     })();
   </script>
   {% endif %}
