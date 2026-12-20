@@ -70,7 +70,7 @@ hourly empty commits.
 | Site | sambharia.com GA4 Data API | once/day | `ga4_service_account.json` + `ga4_property_id` |
 | Steps | iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
 | Shipping | Public GitHub events + contribution graph | live / once/day | none |
-| Places | Manual `_data/life/places.yml` | manual | none |
+| Location | Manual city label/visited countries + static city-level SVG | manual | none |
 
 Every source is optional. Unconfigured cards retain `"sample": true`, empty
 metrics, and a visible **Not connected** state; placeholder values must never
@@ -310,18 +310,25 @@ once/day; the browser can fetch the public graph if that snapshot is absent.
 Every day has a hover/focus label and clicking it opens the GitHub profile.
 No token or private contribution data is needed.
 
-### Places (manual)
+### Location (manual)
 
-Edit `_data/life/places.yml` (country code, label, note, `home: true` for
-India). Then regenerate the SVG include:
+Edit `_data/life/location.yml` to maintain the city label and visited-country
+list. The tile shows Bengaluru, India only, plus India, Japan, Thailand, and
+UAE in the visited list. Do not add an exact position, street/neighbourhood
+detail, or device-derived location.
+
+The committed `assets/images/life/location-map.svg` is a simplified city
+boundary generated from public OpenStreetMap data (ODbL; relation 7902476).
+To regenerate this one-off local asset, run:
 
 ```bash
-python3 scripts/build_places_map.py
+python3 scripts/build_location_map.py
 ```
 
-It downloads Natural Earth 110m GeoJSON and writes `_includes/life-map.svg`
-(committed output). The current map highlights India (home), Japan, Thailand,
-and UAE (`Dubai, UAE`).
+For fully offline regeneration, save a Nominatim GeoJSON response outside the
+repository and pass `--input <geojson>`. The generator writes only the
+self-contained SVG; neither the Jekyll build nor the browser requests map
+data. Keep the visible OpenStreetMap copyright link when using this asset.
 
 ---
 
@@ -387,7 +394,9 @@ sync with `--push`.
 - The repo publishes only aggregated/rounded values: rounded steps (nearest
   100) and a 60-day date history, workout volume/PRs/last workout, book title
   and progress, current/recent tracks, X post-level aggregate metrics and one
-  public top-post snippet, site pageview totals/top path, manual places.
+  public top-post snippet, site pageview totals/top path, manual city-level
+  Location label and visited countries. Location never includes an exact
+  position, neighbourhood detail, device-derived data, or a live map request.
 - Credentials, cookies, raw Health samples, GA4 service-account keys, and
   browser cURLs are never committed or logged. Helpers never echo secret
   values.

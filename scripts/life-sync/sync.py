@@ -13,8 +13,9 @@ Sources handled here:
   * Site      - sambharia.com GA4 Data API via a service account (optional).
 
 Steps come from an iPhone Shortcut via GitHub repository_dispatch
-(scripts/life-sync/update_health.py); Places is manual. Shipping uses public
-GitHub events plus a public contribution graph cached once per day.
+(scripts/life-sync/update_health.py); Location is manual and city-level only.
+Shipping uses public GitHub events plus a public contribution graph cached once
+per day.
 
 Usage:
     python3 scripts/life-sync/sync.py --repo . [--push]
