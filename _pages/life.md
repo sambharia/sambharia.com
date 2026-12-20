@@ -353,4 +353,68 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
     </div>
   </article>
 
+  <article class="tile tile--uses">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M2 20h20M9 16v4M15 16v4"></path></svg>
+        What I use
+      </h2>
+      <span class="tile-chip chip-soft">Hardware</span>
+    </header>
+    <ul class="uses-list">
+      {% for device in life.uses.devices %}
+        <li class="use-item">
+          <span class="use-mark" aria-hidden="true"></span>
+          <span class="use-text">
+            <span class="use-name">{{ device.name }}</span>
+            <span class="use-kind">{{ device.kind }}</span>
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+  </article>
+
+  <article class="tile tile--socials">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path></svg>
+        Socials
+      </h2>
+      <span class="tile-chip chip-soft">Say hi</span>
+    </header>
+    <ul class="social-list">
+      {% for link in life.socials.links %}
+        <li>
+          <a class="social-link" href="{{ link.url }}"{% unless link.url contains "mailto:" %} target="_blank"{% endunless %} rel="noopener" aria-label="{{ link.label }} — {{ link.handle }}">
+            <span class="social-label">{{ link.label }}</span>
+            <span class="social-handle">{{ link.handle }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </article>
+
+  <article class="tile tile--blog">
+    {% assign notes = site.notes | sort: "last_modified_at_timestamp" | reverse %}
+    {% assign latest_note = notes | first %}
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+        Blog
+      </h2>
+      <a class="tile-chip chip-link internal-link" href="{{ site.baseurl }}/writing">All writing</a>
+    </header>
+    {% if latest_note %}
+      <p class="blog-date">{{ latest_note.last_modified_at | date: "%b %-d, %Y" }}</p>
+      <h3 class="blog-title"><a class="blog-link internal-link" href="{{ site.baseurl }}{{ latest_note.url }}">{{ latest_note.title }}</a></h3>
+      <p class="blog-meta">Latest writing</p>
+    {% else %}
+      <div class="tile-empty">
+        <span class="empty-mark" aria-hidden="true">&#9998;</span>
+        <h3>No writing yet</h3>
+        <p>New notes will appear here as soon as they are published.</p>
+      </div>
+    {% endif %}
+  </article>
+
 </div>
