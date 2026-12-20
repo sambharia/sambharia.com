@@ -6,18 +6,20 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import sqlite3
 import stat
-import zipfile
+import subprocess
 import sys
 import tempfile
-import zipfile
 import unittest
 import urllib.error
 import urllib.parse
+import zipfile
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -1807,6 +1809,330 @@ class PublicMediaAndGraphTests(unittest.TestCase):
             saved = json.loads((Path(tmp) / "contributions.json").read_text())
             self.assertEqual(len(saved["days"]), 365)
             self.assertNotIn("id", saved["days"][0])
+
+
+GIT_TEST_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "Life Sync Test",
+    "GIT_AUTHOR_EMAIL": "life-sync-test@example.invalid",
+    "GIT_COMMITTER_NAME": "Life Sync Test",
+    "GIT_COMMITTER_EMAIL": "life-sync-test@example.invalid",
+}
+
+
+def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def make_git_repo(root: Path) -> tuple[Path, Path]:
+    """Create a work repo with a local bare origin (no network)."""
+    work = root / "work"
+    origin = root / "origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "--initial-branch=main", str(origin)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "init", "--initial-branch=main", str(work)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    run_git(work, "config", "user.name", "Life Sync Test")
+    run_git(work, "config", "user.email", "life-sync-test@example.invalid")
+    files = {
+        "_data/life/reading.json": '{"title": "Old"}\n',
+        "assets/images/life/book-cover.jpg": "old-cover",
+        "README.md": "readme\n",
+        "docs/note.md": "note\n",
+        "scripts/life-sync/sync.py": "# code\n",
+    }
+    for rel, content in files.items():
+        path = work / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    run_git(work, "add", "-A")
+    run_git(work, "commit", "-m", "initial")
+    run_git(work, "remote", "add", "origin", str(origin))
+    run_git(work, "push", "-u", "origin", "main")
+    return work, origin
+
+
+class AutoPublishSafetyTests(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, GIT_TEST_ENV)
+        env.start()
+        self.addCleanup(env.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_auto_publish_commits_only_sync_owned_paths_and_leaves_dirty_work(self):
+        work, origin = make_git_repo(self.root)
+        # Unrelated local work in every state: modified, staged, untracked, non-sync data.
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        (work / "docs/note.md").write_text("local docs edit\n", encoding="utf-8")
+        (work / "scripts/life-sync/sync.py").write_text("# local code edit\n", encoding="utf-8")
+        (work / "notes.txt").write_text("private notes\n", encoding="utf-8")
+        (work / "_data/life/places.yml").write_text("countries: []\n", encoding="utf-8")
+        run_git(work, "add", "docs/note.md")
+        # Sync-owned outputs.
+        (work / "_data/life/reading.json").write_text('{"title": "New"}\n', encoding="utf-8")
+        (work / "assets/images/life/book-cover.jpg").write_bytes(b"new-cover")
+
+        changed = [
+            work / "_data/life/reading.json",
+            work / "assets/images/life/book-cover.jpg",
+        ]
+        self.assertTrue(sync.git_commit_and_push(work, changed))
+
+        committed = sorted(
+            run_git(work, "show", "--name-only", "--format=", "HEAD").stdout.split()
+        )
+        self.assertEqual(
+            committed,
+            ["_data/life/reading.json", "assets/images/life/book-cover.jpg"],
+        )
+        remote_committed = sorted(
+            run_git(origin, "show", "--name-only", "--format=", "main").stdout.split()
+        )
+        self.assertEqual(remote_committed, committed)
+        self.assertEqual(
+            run_git(origin, "show", "main:_data/life/reading.json").stdout.strip(),
+            '{"title": "New"}',
+        )
+
+        # Unrelated local work is untouched and still dirty in its original state.
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "local readme edit\n")
+        self.assertEqual(
+            (work / "scripts/life-sync/sync.py").read_text(encoding="utf-8"),
+            "# local code edit\n",
+        )
+        self.assertEqual((work / "notes.txt").read_text(encoding="utf-8"), "private notes\n")
+        self.assertEqual(
+            (work / "_data/life/places.yml").read_text(encoding="utf-8"),
+            "countries: []\n",
+        )
+        staged = run_git(work, "diff", "--cached", "--name-only").stdout.split()
+        self.assertEqual(staged, ["docs/note.md"])
+        self.assertEqual(
+            (work / "docs/note.md").read_text(encoding="utf-8"), "local docs edit\n"
+        )
+        status = run_git(work, "status", "--porcelain").stdout
+        self.assertIn(" M README.md", status)
+        self.assertIn("M  docs/note.md", status)
+        self.assertIn("?? notes.txt", status)
+        self.assertIn("?? _data/life/places.yml", status)
+
+    def test_auto_publish_is_noop_when_owned_files_are_unchanged(self):
+        work, origin = make_git_repo(self.root)
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        self.assertFalse(
+            sync.git_commit_and_push(work, [work / "_data/life/reading.json"])
+        )
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertEqual(
+            run_git(origin, "rev-parse", "main").stdout.strip(), before
+        )
+
+    def test_auto_publish_refuses_unsafe_paths_before_touching_git(self):
+        work, origin = make_git_repo(self.root)
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        outside = self.root / "outside.txt"
+        outside.write_text("outside the repo\n", encoding="utf-8")
+        (work / "_data/life/site.json").symlink_to(outside)
+        unsafe_paths = [
+            work / "README.md",
+            work / "scripts/life-sync/sync.py",
+            work / "docs/note.md",
+            work / "_data/life/places.yml",
+            work / "_data/life/nested/reading.json",
+            work / "assets/images/life/other.jpg",
+            work / "_data/life/../../../outside.txt",
+            work / "_data/life/site.json",
+            work / "_data/life/weather.json",
+            outside,
+        ]
+        for path in unsafe_paths:
+            with self.subTest(path=str(path)):
+                calls = []
+
+                def runner(*args, **kwargs):
+                    calls.append(args)
+                    raise AssertionError("git must not run for unsafe paths")
+
+                with self.assertRaises(sync.UnsafePathError):
+                    sync.git_commit_and_push(work, [path], runner=runner)
+                self.assertEqual(calls, [])
+                self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+                self.assertEqual(
+                    run_git(work, "diff", "--cached", "--name-only").stdout.strip(), ""
+                )
+                self.assertEqual(
+                    (work / "README.md").read_text(encoding="utf-8"),
+                    "local readme edit\n",
+                )
+
+    def test_sync_reading_reports_cover_asset_changes(self):
+        repo = self.root / "site"
+        data_dir = repo / "_data/life"
+        data_dir.mkdir(parents=True)
+        epub = self.root / "book.epub"
+        container = b'<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'
+        opf = '<package><metadata><meta name="cover" content="cover-image" /></metadata><manifest><item id="cover-image" href="Images/cover.jpg" media-type="image/jpeg"/></manifest></package>'
+
+        def write_epub(cover: bytes) -> None:
+            with zipfile.ZipFile(epub, "w") as archive:
+                archive.writestr("META-INF/container.xml", container)
+                archive.writestr("OEBPS/content.opf", opf)
+                archive.writestr("OEBPS/Images/cover.jpg", cover)
+
+        write_epub(b"cover-one")
+        db = self.root / "BKLibrary-test.sqlite"
+        con = sqlite3.connect(db)
+        con.execute(
+            """CREATE TABLE ZBKLIBRARYASSET (
+                ZTITLE VARCHAR, ZAUTHOR VARCHAR, ZREADINGPROGRESS FLOAT,
+                ZLASTOPENDATE TIMESTAMP, ZDATEFINISHED TIMESTAMP,
+                ZISFINISHED INTEGER, ZPAGECOUNT INTEGER, ZPATH VARCHAR,
+                ZISHIDDEN INTEGER, ZISSAMPLE INTEGER)"""
+        )
+        opened = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+        apple_ts = opened.timestamp() - sync.APPLE_EPOCH_OFFSET
+        con.execute(
+            "INSERT INTO ZBKLIBRARYASSET VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("Book", "Author", 0.42, apple_ts, 0, 0, 210, str(epub), 0, 0),
+        )
+        con.commit()
+        con.close()
+
+        cover_path = repo / "assets/images/life/book-cover.jpg"
+        self.assertEqual(
+            sync.sync_reading(data_dir, NOW, TZ, db_path=db, repo=repo),
+            [data_dir / "reading.json", cover_path],
+        )
+        self.assertEqual(cover_path.read_bytes(), b"cover-one")
+        self.assertEqual(
+            sync.sync_reading(data_dir, NOW, TZ, db_path=db, repo=repo), []
+        )
+
+        # Reading progress is unchanged, but a new cover must still be published.
+        write_epub(b"cover-two")
+        self.assertEqual(
+            sync.sync_reading(data_dir, NOW, TZ, db_path=db, repo=repo),
+            [cover_path],
+        )
+        self.assertEqual(cover_path.read_bytes(), b"cover-two")
+
+    def test_auto_publish_refuses_mixed_batch_without_staging_safe_paths(self):
+        work, origin = make_git_repo(self.root)
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        (work / "_data/life/reading.json").write_text('{"title": "New"}\n', encoding="utf-8")
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        with self.assertRaises(sync.UnsafePathError):
+            sync.git_commit_and_push(
+                work, [work / "_data/life/reading.json", work / "README.md"]
+            )
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertEqual(
+            run_git(work, "diff", "--cached", "--name-only").stdout.strip(), ""
+        )
+        self.assertEqual(
+            run_git(origin, "rev-parse", "main").stdout.strip(), before
+        )
+        self.assertEqual(
+            (work / "README.md").read_text(encoding="utf-8"), "local readme edit\n"
+        )
+
+    def test_main_auto_push_commits_reading_and_cover_only(self):
+        work, origin = make_git_repo(self.root)
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        (work / "notes.txt").write_text("private notes\n", encoding="utf-8")
+        config_dir = self.root / "cfg"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(
+            json.dumps({"auto_push": True, "timezone": "Asia/Kolkata"}),
+            encoding="utf-8",
+        )
+
+        def fake_reading(data_dir, now, tz, repo=None):
+            (data_dir / "reading.json").write_text(
+                '{"title": "New"}\n', encoding="utf-8"
+            )
+            cover = repo / "assets/images/life/book-cover.jpg"
+            cover.write_bytes(b"new-cover")
+            return [data_dir / "reading.json", cover]
+
+        argv = [
+            "--repo",
+            str(work),
+            "--config-dir",
+            str(config_dir),
+            "--skip-listening",
+            "--skip-shipping",
+            "--skip-hevy",
+            "--skip-site",
+            "--skip-x",
+        ]
+        with mock.patch.object(sync, "sync_reading", side_effect=fake_reading):
+            rc = sync.main(argv)
+        self.assertEqual(rc, 0)
+        committed = sorted(
+            run_git(work, "show", "--name-only", "--format=", "HEAD").stdout.split()
+        )
+        self.assertEqual(
+            committed,
+            ["_data/life/reading.json", "assets/images/life/book-cover.jpg"],
+        )
+        remote_committed = sorted(
+            run_git(origin, "show", "--name-only", "--format=", "main").stdout.split()
+        )
+        self.assertEqual(remote_committed, committed)
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "local readme edit\n")
+        self.assertEqual((work / "notes.txt").read_text(encoding="utf-8"), "private notes\n")
+        status = run_git(work, "status", "--porcelain").stdout
+        self.assertIn(" M README.md", status)
+        self.assertIn("?? notes.txt", status)
+
+    def test_main_refuses_auto_push_when_sync_returns_unrelated_path(self):
+        work, origin = make_git_repo(self.root)
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        config_dir = self.root / "cfg"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(
+            json.dumps({"auto_push": True, "timezone": "Asia/Kolkata"}),
+            encoding="utf-8",
+        )
+        argv = [
+            "--repo",
+            str(work),
+            "--config-dir",
+            str(config_dir),
+            "--skip-listening",
+            "--skip-shipping",
+            "--skip-hevy",
+            "--skip-site",
+            "--skip-x",
+        ]
+        with mock.patch.object(
+            sync, "sync_reading", return_value=[work / "README.md"]
+        ):
+            rc = sync.main(argv)
+        self.assertEqual(rc, 1)
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertEqual(run_git(origin, "rev-parse", "main").stdout.strip(), before)
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "local readme edit\n")
+        self.assertFalse((work / "_data/life/music.json").exists())
 
 
 class RepoIntegrationTests(unittest.TestCase):
