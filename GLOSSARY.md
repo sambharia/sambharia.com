@@ -48,6 +48,11 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   in `_data/photos.yml`, displayed in the Photos tile and `/photos` gallery.
   Optimized, metadata-stripped JPEGs live in `assets/images/photos/`; no live
   social scraping, remote media hotlinks, or location metadata.
+- **Weather** — current city-level conditions from Open-Meteo, synced hourly
+  from the personal Mac. The private local config supplies the city centre;
+  the public snapshot has only rounded/current conditions and timestamps, never
+  the configured label or coordinates. Failed or missing syncs retain the last
+  good snapshot; the unconnected sample contains no weather values.
 - **Site analytics** — sambharia.com GA4 Data API snapshot (`_data/life/site.json`):
   28-day pageviews/active users vs. the previous 28 days, daily bars ending
   yesterday, and top page path. Credentials: local service-account key plus

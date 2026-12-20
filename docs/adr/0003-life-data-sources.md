@@ -20,6 +20,7 @@ risk. The user does not want to pay for subscriptions and uses an iPhone
 | **Shipping** | Public GitHub events API + daily-cached public contribution graph | live / daily | Public only; no token; events rate-limited per IP |
 | **Location** | Manual city-level `_data/life/location.yml` + committed static SVG map | manual | Bengaluru, India only; no live map, device position, or exact location |
 | **Photos** | Manual `_data/photos.yml` + local optimized JPEGs from user-approved public posts | manual | One-time local processing strips EXIF/location and other metadata; no live scraping or remote image hotlinks |
+| **Weather** | Open-Meteo current conditions from private city-centre config | hourly | No key or GPS; public conditions only; no configured label or coordinates; last good snapshot survives failure |
 
 Rejected alternatives:
 
@@ -42,3 +43,6 @@ Rejected alternatives:
 - Hevy's refresh/access request volume is one small sync per day from the home
   IP, well below normal app usage.
 - No paid services are required.
+- Weather is a static snapshot rather than a live browser request. The browser
+  reuses Location's public city-level label; private Weather configuration is
+  never part of the Jekyll data or auto-publish payload.

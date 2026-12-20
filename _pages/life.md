@@ -401,6 +401,55 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     </div>
   </article>
 
+  <article class="tile tile--weather{% if life.weather.sample %} tile--unconnected{% endif %}" aria-labelledby="weather-card-label">
+    <header class="tile-head">
+      <h2 class="tile-label" id="weather-card-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.5 19H7a5 5 0 1 1 1.7-9.7A6 6 0 0 1 20 12.5 3.3 3.3 0 0 1 17.5 19Z"></path></svg>
+        Weather
+      </h2>
+      {% if life.weather.sample %}
+        <span class="tile-chip chip-soft">Not connected</span>
+      {% else %}
+        <a class="tile-chip chip-link" href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a>
+      {% endif %}
+    </header>
+    <p class="weather-city">{{ life.location.display }}</p>
+    {% if life.weather.sample %}
+      <div class="tile-empty weather-empty">
+        <span class="empty-mark" aria-hidden="true">&#9729;</span>
+        <h3>Weather not connected</h3>
+        <p>Current city-level conditions will appear after the local sync is configured.</p>
+      </div>
+    {% else %}
+      <div class="weather-main">
+        <div class="weather-reading">
+          <span class="big-number big-number--xl">{{ life.weather.temperature_c }}&deg;</span><span class="weather-unit">C</span>
+          <p class="weather-condition">{{ life.weather.condition }}</p>
+          <p class="weather-feels">Feels like {{ life.weather.feels_like_c }}&deg;C</p>
+        </div>
+        <div class="weather-symbol" role="img" aria-label="{% if life.weather.is_day %}Daytime{% else %}Nighttime{% endif %}: {{ life.weather.condition | escape }}">
+          {% if life.weather.weather_code <= 1 %}
+            {% if life.weather.is_day %}
+              <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="32" cy="32" r="12" fill="currentColor" fill-opacity=".12"></circle><path d="M32 5v8M32 51v8M5 32h8M51 32h8M13 13l6 6M45 45l6 6M13 51l6-6M45 19l6-6"></path></svg>
+            {% else %}
+              <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M52 39A23 23 0 0 1 25 12a23 23 0 1 0 27 27Z" fill="currentColor" fill-opacity=".1"></path></svg>
+            {% endif %}
+          {% elsif life.weather.weather_code <= 48 %}
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M47 50H18a12 12 0 1 1 4-23 15 15 0 0 1 28 7 8 8 0 0 1-3 16Z" fill="currentColor" fill-opacity=".08"></path></svg>
+          {% else %}
+            <svg viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M46 41H17a11 11 0 1 1 4-21 14 14 0 0 1 26 6 8 8 0 0 1-1 15Z" fill="currentColor" fill-opacity=".08"></path><path d="m21 48-2 7M32 48l-2 7M43 48l-2 7"></path></svg>
+          {% endif %}
+        </div>
+      </div>
+      <dl class="weather-details">
+        <div><dt>Humidity</dt><dd>{{ life.weather.humidity_pct }}%</dd></div>
+        <div><dt>Wind</dt><dd>{{ life.weather.wind_kph }} km/h</dd></div>
+        <div><dt>Rain</dt><dd>{{ life.weather.precipitation_mm }} mm</dd></div>
+      </dl>
+      <p class="weather-updated">Updated <time datetime="{{ life.weather.updated_at }}">{{ life.weather.updated_at | date: "%b %-d, %H:%M" }}</time></p>
+    {% endif %}
+  </article>
+
   <article class="tile tile--uses">
     <header class="tile-head">
       <h2 class="tile-label">
