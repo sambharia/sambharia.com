@@ -1,7 +1,7 @@
 {
   "sample": false,
-  "volume_week_kg": 6880,
-  "sessions_week": 2,
+  "volume_week_kg": 9635,
+  "sessions_week": 3,
   "sessions_target": 5,
   "volume_delta_pct": 0,
   "personal_best": {
@@ -10,42 +10,49 @@
     "reps": 17
   },
   "last_workout": {
-    "name": "Pull",
-    "date": "Dec 18",
-    "duration_min": 28,
-    "exercises": 4,
-    "volume_kg": 3355
+    "name": "Legs",
+    "date": "Dec 19",
+    "duration_min": 40,
+    "exercises": 6,
+    "volume_kg": 2755
   },
-  "today_index": 5,
+  "today_index": 6,
   "week": [
     {
       "day": "M",
+      "date": "2026-12-14",
       "value": 0
     },
     {
       "day": "T",
+      "date": "2026-12-15",
       "value": 0
     },
     {
       "day": "W",
+      "date": "2026-12-16",
       "value": 0
     },
     {
       "day": "T",
+      "date": "2026-12-17",
       "value": 3525
     },
     {
       "day": "F",
+      "date": "2026-12-18",
       "value": 3355
     },
     {
       "day": "S",
-      "value": 0
+      "date": "2026-12-19",
+      "value": 2755
     },
     {
       "day": "S",
+      "date": "2026-12-20",
       "value": 0
     }
   ],
-  "updated_at": "2026-12-19T17:37:17+05:30"
+  "updated_at": "2026-12-20T14:04:37+05:30"
 }

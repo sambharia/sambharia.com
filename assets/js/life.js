@@ -36,25 +36,24 @@
   }
 
   // -------------------------------------------------------------------------
-  // Theme toggle (persisted; respects system preference until toggled)
+  // Theme toggle tile (dark by default; choice persisted in localStorage)
   // -------------------------------------------------------------------------
   var root = document.documentElement;
   var toggle = document.getElementById("theme-toggle");
-  var systemDark = window.matchMedia("(prefers-color-scheme: dark)");
+  var themeState = document.getElementById("theme-state");
 
   function currentTheme() {
-    var attr = root.getAttribute("data-theme");
-    if (attr === "dark" || attr === "light") return attr;
-    return systemDark.matches ? "dark" : "light";
+    return root.getAttribute("data-theme") === "light" ? "light" : "dark";
   }
 
   function syncToggle() {
-    if (!toggle) return;
     var isDark = currentTheme() === "dark";
+    if (themeState) themeState.textContent = isDark ? "Dark" : "Light";
+    if (!toggle) return;
     toggle.setAttribute("aria-checked", isDark ? "true" : "false");
     toggle.setAttribute(
       "aria-label",
-      isDark ? "Switch to light mode" : "Switch to dark mode"
+      isDark ? "Switch to light theme" : "Switch to dark theme"
     );
   }
 
@@ -69,18 +68,13 @@
   }
 
   if (toggle) {
-    applyTheme(currentTheme(), false);
+    var savedTheme = null;
+    try {
+      savedTheme = localStorage.getItem("life-theme");
+    } catch (e) {}
+    applyTheme(savedTheme === "light" ? "light" : "dark", false);
     toggle.addEventListener("click", function () {
       applyTheme(currentTheme() === "dark" ? "light" : "dark", true);
-    });
-    systemDark.addEventListener("change", function (event) {
-      var saved = null;
-      try {
-        saved = localStorage.getItem("life-theme");
-      } catch (e) {}
-      if (saved !== "light" && saved !== "dark") {
-        applyTheme(event.matches ? "dark" : "light", false);
-      }
     });
   }
 
@@ -88,7 +82,8 @@
   // Shipping — live public GitHub activity (falls back to static data)
   // -------------------------------------------------------------------------
   var shipping = data.shipping || {};
-  var username = shipping.github_username;
+  var contributions = data.contributions || {};
+  var username = contributions.sample ? "" : shipping.github_username;
   if (username && window.fetch) {
     var weekAgo = Date.now() - 7 * 24 * 60 * 60 * 1000;
     fetch(
@@ -210,25 +205,62 @@
   // -------------------------------------------------------------------------
   // GitHub contribution graph: local daily snapshot first, live fallback.
   // -------------------------------------------------------------------------
-  var graph = document.getElementById("contribution-graph");
+  var graph = contributions.sample ? null : document.getElementById("contribution-graph");
 
   function renderContributions(payload) {
     var days = payload && payload.days;
-    if (!graph || !Array.isArray(days) || days.length < 300) return false;
+    if (!graph || payload.sample || !Array.isArray(days) || days.length < 300) return false;
     graph.textContent = "";
-    // GitHub orders columns Sun–Sat. This CSS grid follows that exact order.
+    // Sort by real date and complete only the outside cells of boundary weeks.
+    // Unknown contribution counts stay unknown; they never become fake zeros.
+    var byDate = {};
     days.forEach(function (day) {
-      var cell = document.createElement("button");
-      cell.type = "button";
+      if (/^\d{4}-\d{2}-\d{2}$/.test(day.date || "") && !byDate[day.date]) {
+        byDate[day.date] = day;
+      }
+    });
+    var first = Object.keys(byDate).sort()[0];
+    if (!first || new Date(first + "T00:00:00Z").getUTCDay() !== 0) return false;
+    var ordered = [];
+    var cursor = new Date(first + "T00:00:00Z");
+    while (byDate[cursor.toISOString().slice(0, 10)]) {
+      ordered.push(byDate[cursor.toISOString().slice(0, 10)]);
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    if (ordered.length !== Object.keys(byDate).length) return false;
+    while (ordered.length % 7) {
+      ordered.push({
+        date: cursor.toISOString().slice(0, 10),
+        level: 0,
+        count: null,
+        placeholder: true
+      });
+      cursor.setUTCDate(cursor.getUTCDate() + 1);
+    }
+    days = ordered;
+    // CSS places these chronological cells in Sunday-first columns.
+    days.forEach(function (day) {
+      var cell = document.createElement(day.placeholder ? "span" : "button");
       cell.className = "contribution-day";
       cell.setAttribute("data-level", String(day.level || 0));
-      var label = day.label || ((day.count || 0) + " contributions on " + day.date);
+      var label = day.label || (
+        typeof day.count === "number"
+          ? day.count + " contributions on " + day.date
+          : "Contribution count unavailable for " + day.date
+      );
       cell.setAttribute("aria-label", label);
       cell.setAttribute("data-tooltip", label);
       cell.setAttribute("title", label);
-      cell.addEventListener("click", function () {
-        window.open(payload.profile_url || ("https://github.com/" + username), "_blank", "noopener");
-      });
+      if (day.placeholder) {
+        cell.classList.add("is-placeholder");
+        cell.setAttribute("aria-hidden", "true");
+        cell.removeAttribute("title");
+        cell.removeAttribute("data-tooltip");
+      } else {
+        cell.addEventListener("click", function () {
+          window.open(payload.profile_url || ("https://github.com/" + username), "_blank", "noopener");
+        });
+      }
       graph.appendChild(cell);
     });
     // Start at the newest weeks; horizontal scrolling reveals older ones.
@@ -261,13 +293,15 @@
             return {
               date: cell.getAttribute("data-date"),
               level: Number(cell.getAttribute("data-level") || 0),
-              count: match ? (match[1] === "No" ? 0 : Number(match[1].replace(/,/g, ""))) : 0,
-              label: label
+              count: match ? (match[1] === "No" ? 0 : Number(match[1].replace(/,/g, ""))) : null,
+              label: match ? label : null
             };
           });
           renderContributions({
             days: days,
-            total: days.reduce(function (sum, day) { return sum + day.count; }, 0),
+            total: days.reduce(function (sum, day) {
+              return sum + (typeof day.count === "number" ? day.count : 0);
+            }, 0),
             profile_url: "https://github.com/" + username
           });
         })

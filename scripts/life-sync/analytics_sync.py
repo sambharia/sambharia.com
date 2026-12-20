@@ -249,19 +249,38 @@ def sync_analytics(
     api_opener=None,
 ) -> bool:
     """Fetch the GA4 28-day snapshot for sambharia.com."""
-    from sync import atomic_write_json, iso_now, load_json  # local script import
+    from sync import (
+        atomic_write_json,
+        iso_now,
+        keep_last_good_or_unconnected,
+        load_json,
+        unconnected_snapshot,
+    )
 
     property_id = str(config.get("ga4_property_id") or "").strip()
     key_path = config_dir / "ga4_service_account.json"
     if not property_id or not key_path.is_file():
+
         log.info(
             "Site analytics: not configured (need ga4_property_id in config.json and %s)",
             key_path,
         )
-        return False
+        return unconnected_snapshot(
+            data_dir,
+            "site.json",
+            now,
+            site="sambharia.com",
+            period_days=SITE_PERIOD_DAYS,
+            pageviews=0,
+            visitors=0,
+            pageviews_delta_pct=0,
+            visitors_delta_pct=0,
+            top_page=None,
+            daily=[],
+        )
     if not re.fullmatch(r"\d+", property_id):
         log.warning("Site analytics: ga4_property_id must be the numeric GA4 property id")
-        return False
+        return keep_last_good_or_unconnected(data_dir, "site.json", now)
 
     out_path = data_dir / "site.json"
     if not force and _already_fetched_today(out_path, now, tz):
@@ -324,10 +343,10 @@ def sync_analytics(
             )
         else:
             log.warning("Site analytics: fetch failed (%s); keeping last snapshot", exc)
-        return False
+        return keep_last_good_or_unconnected(data_dir, "site.json", now)
     except Exception as exc:
         log.warning("Site analytics: fetch failed (%s); keeping last snapshot", exc)
-        return False
+        return keep_last_good_or_unconnected(data_dir, "site.json", now)
 
     payload = summarize_ga4(current, previous, daily, top, now, tz)
     payload["updated_at"] = iso_now(now)
@@ -635,11 +654,37 @@ def sync_x(
     force: bool = False,
     fetcher=None,
 ) -> bool:
-    from sync import atomic_write_json, iso_now, load_json  # local script import
+    from sync import (
+        atomic_write_json,
+        iso_now,
+        keep_last_good_or_unconnected,
+        load_json,
+        unconnected_snapshot,
+    )
 
     if not config_path.is_file():
+
         log.info("X analytics: not configured (missing %s)", config_path)
-        return False
+        return unconnected_snapshot(
+            data_dir,
+            "x.json",
+            now,
+            handle="sambharia",
+            platform="X",
+            period_days=X_PERIOD_DAYS,
+            posts=0,
+            impressions=0,
+            engagements=0,
+            impressions_delta_pct=0,
+            engagements_delta_pct=0,
+            engagement_rate_pct=0.0,
+            likes=0,
+            retweets=0,
+            replies=0,
+            bookmarks=0,
+            top_post=None,
+            daily=[],
+        )
     raw = _load_json(config_path)
     if raw is None:
         log.warning("X analytics: could not read %s; keeping last snapshot", config_path)
@@ -672,10 +717,10 @@ def sync_x(
             "keeping the last snapshot.",
             exc,
         )
-        return False
+        return keep_last_good_or_unconnected(data_dir, "x.json", now)
     except Exception as exc:
         log.warning("X analytics: fetch failed (%s); keeping the last snapshot", exc)
-        return False
+        return keep_last_good_or_unconnected(data_dir, "x.json", now)
 
     payload = summarize_x_posts(posts, now, tz)
     if payload is None:

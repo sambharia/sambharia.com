@@ -1,13 +1,22 @@
 # Life dashboard setup (`/life`)
 
-The dashboard is a static Jekyll page. No server or paid service is involved.
-A small `launchd` agent on your Mac (`scripts/life-sync/sync.py`) runs hourly,
-writes **aggregated** JSON snapshots into `_data/life/`, and optionally commits
-and pushes them so GitHub Pages rebuilds `/life/`.
+The dashboard is a static Jekyll page with 14 tiles: **Fitness, Listening,
+Lifting, Reading, Shipping, X, Site, Location, What I use, Weather, Photos,
+Socials, Blog, and Theme toggle**. No dashboard server or paid data API is
+involved. Publication is hybrid:
+
+- A `launchd` agent on the personal Mac runs `scripts/life-sync/sync.py`
+  hourly and auto-publishes only its allowlisted generated snapshots/assets.
+- The daily iPhone Health Shortcut uses GitHub Actions to publish only the
+  Fitness snapshot.
+- Code, design, documentation, manually curated data/assets, and writing ship
+  through pull requests. See ADR 0002 for the ownership contract and ADR 0003
+  for every tile contract.
 
 Everything secret lives outside the repo in `~/.config/life-sync/` (directory
-mode `700`, files mode `600`). Never paste cookies, tokens, or service-account
-keys into chat, an issue, or a commit.
+mode `700`, files mode `600`). Never paste cookies, tokens, service-account
+keys, raw Health exports/samples, private config, or exact coordinates into
+chat, an issue, a log, or a commit.
 
 ---
 
@@ -19,13 +28,17 @@ keys into chat, an issue, or a commit.
 3. Open `https://sambharia.com/life/` once the workflow finishes.
 
 The workflow also listens for `repository_dispatch` events of type
-`life-health` for the daily Steps ping (see section 4).
+`life-health` for the daily Fitness ping (see section 3).
 
 ---
 
-## 2. Install the local sync agent (one-time, on your Mac)
+## 2. Install the local sync agent (one-time, on your personal Mac)
 
-From the repo root:
+Prepare a **dedicated clean checkout of `main`** for automation, with its
+normal publishing remote and Git credentials configured. Do not install the
+agent from a feature worktree, a dirty development checkout, or any other
+working tree. Keep development in a separate checkout/worktree. From the root
+of the dedicated checkout:
 
 ```bash
 bash scripts/life-sync/install.sh            # asks whether to auto-push
@@ -38,7 +51,7 @@ It creates:
 | What | Where |
 |---|---|
 | Config + credentials | `~/.config/life-sync/` (`700`, files `600`) |
-| Python venv (`ytmusicapi`, `google-auth`) | `~/.local/share/life-sync/venv` |
+| Python venv (`google-auth`) | `~/.local/share/life-sync/venv` |
 | Config file | `~/.config/life-sync/config.json` (`auto_push`, `timezone`, optional `ga4_property_id`) |
 | LaunchAgent (hourly, no wake) | `~/Library/LaunchAgents/com.sambharia.life-sync.plist` |
 | Log | `~/Library/Logs/life-sync.log` |
@@ -54,10 +67,36 @@ bash scripts/life-sync/uninstall.sh --purge    # also delete creds + venv
 ```
 
 The agent runs once at install/boot and then hourly, catching up after sleep.
-It never wakes the Mac. If `auto_push` is on (or the agent runs with `--push`),
-it commits only changed `_data/life/*.json` files with a generic message and
-pushes to `main`. Unchanged snapshots are not rewritten, so there are no
-hourly empty commits.
+It never wakes the Mac. Normal operation uses `auto_push: true`; `--no-push`
+is for a local dry run. Unchanged snapshots are not rewritten, so there are
+no hourly empty commits.
+
+### Auto-publish ownership (do not broaden casually)
+
+`SYNC_OWNED_DATA_FILES` allows only these generated files:
+
+```text
+_data/life/reading.json
+_data/life/music.json
+_data/life/lifting.json
+_data/life/site.json
+_data/life/x.json
+_data/life/contributions.json
+_data/life/weather.json
+```
+
+The only generated asset allowlist covers `assets/images/life/book-cover`
+with its supported image extension. The sync validates every path before
+staging, stages only its own changed outputs, checks the commit for unowned
+files before pushing, and leaves unrelated dirty work untouched. Do not run
+it with `--push` in a development tree even with this protection.
+
+The Health workflow owns only `_data/life/fitness.json`. Manually maintained
+`shipping.yml`, `location.yml`, `uses.yml`, `socials.yml`, `_data/photos.yml`,
+photo images, source code, docs, design, and configuration are never
+auto-committed; ship them through pull requests. A failed push can leave an
+owned local data commit in the dedicated checkout—resolve it there, without
+staging other work.
 
 ### What is collected, and how often
 
@@ -68,14 +107,21 @@ hourly empty commits.
 | Lifting | Hevy web API / CSV import | once/day | `hevy_token.txt` |
 | X | x.com Premium analytics GraphQL replay / CSV import | once/day | `x_analytics.json` |
 | Site | sambharia.com GA4 Data API | once/day | `ga4_service_account.json` + `ga4_property_id` |
-| Steps | iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
+| Fitness | Steps, Active Energy, and Walking/Running Distance from iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
 | Shipping | Public GitHub events + contribution graph | live / once/day | none |
-| Places | Manual `_data/life/places.yml` | manual | none |
+| Location | Manual city label/visited countries + static city-level SVG | manual / PR | none |
+| Weather | Open-Meteo current conditions for the private configured city centre | hourly | none |
+| Photos | User-approved public-post images, processed once into local metadata-stripped JPEGs | manual / PR | none |
+| What I use | Static MacBook Air M1, AirPods Pro 3, and iPhone 13 hardware list | manual / PR | none |
+| Socials | Existing public X, GitHub, LinkedIn, and Email links | manual / PR | none |
+| Blog | Latest existing `site.notes` note by `last_modified_at_timestamp` | Jekyll build | none |
+| Theme toggle | Dark/light choice in browser `localStorage` under `life-theme` | on device | none |
 
-Every source is optional. Unconfigured cards retain `"sample": true`, empty
-metrics, and a visible **Not connected** state; placeholder values must never
-be presented as real activity. Configured cards flip to `"sample": false`.
-Errors never erase the last good snapshot.
+Every external source is optional. Unconfigured source-backed cards retain
+`"sample": true`, zero/null/empty metrics, and a visible **Not connected**
+state; placeholder values must never be presented as real activity.
+Configured cards flip to `"sample": false`. Static/manual tiles do not need a
+sample flag. Errors never erase the last good snapshot.
 
 ---
 
@@ -115,9 +161,12 @@ that profile shelf public for updates; making it private leaves the last
 snapshot in place. The album cover is also a click-to-play/pause button for
 a 30-second public iTunes preview when available (never autoplay).
 
-The optional private-history importer remains in `sync.py` for local use if
-you ever remove the public-channel settings, but it is not needed for this
-setup and no YouTube Music credentials need to be saved.
+Listening is **public-only**. Do not save YouTube Music cookies or configure
+private-history fallback for this tile; private history is not an approved
+fallback and would have different, misleading semantics. The sync and setup
+helpers do not read or save YouTube Music browser credentials. With the
+supported header-free setup, removing the public channel settings disables
+updates rather than switching to private history.
 
 ### Hevy (Lifting)
 
@@ -214,7 +263,11 @@ Requires `google-auth`, which `install.sh` installs into the venv. On
 401/403 the log shows `STOP` and keeps the last snapshot — check the service
 account is still Viewer on the property.
 
-### Steps (iPhone Shortcut + GitHub `repository_dispatch`)
+### Fitness (iPhone Shortcut + GitHub `repository_dispatch`)
+
+The Fitness tile uses three iPhone metrics: **Steps**, **Active Energy**, and
+**Walking/Running Distance**. It does not use Apple Watch-only Move, Exercise,
+or Stand metrics. Default goals are 10,000 steps, 500 kcal, and 8 km.
 
 For a one-time historical backfill, use Apple's **Health → profile → Export All
 Health Data** and share `export.zip` to this Mac. Keep that ZIP private, then run:
@@ -224,17 +277,36 @@ python3 scripts/life-sync/update_health.py \
   --import-health-export ~/Downloads/export.zip
 ```
 
-The importer streams the XML inside the ZIP, ignores every metric except steps,
-and publishes only daily sums rounded to the nearest 100. It retains at most 60
-days and never extracts raw Health samples into the repository. Historical dates
-are permitted only through this local importer; live Shortcut pings still use
-the 14-day validation limit. Commit the resulting snapshot through a PR.
+The importer streams the XML inside the ZIP, sums only those three metrics by
+day, and rounds daily totals to the nearest 100 steps, 10 kcal, and 0.1 km. It
+retains at most 60 recorded dates and never extracts raw Health samples or
+source/device metadata into the repository. If any metric is unavailable or the
+export is invalid, it fails closed and leaves the existing snapshot untouched.
+Historical dates are permitted only through this local importer; live Shortcut
+pings still use the 14-day validation limit. Commit the resulting snapshot
+through a PR.
 
-For ongoing updates, install the provided signed **Life Steps Ping** Shortcut
-from iCloud Drive. Replace `REPLACE_WITH_GITHUB_TOKEN` in its Authorization
-header with the repository-scoped token below, then run it once and allow Steps
-read access. Raw Health samples never leave the iPhone. The Shortcut sends only
-today's sum, rounded to the nearest 100 by the workflow.
+Goals are configurable. For example, this sets a one-time import's goals to
+12,000 steps, 600 kcal, and 10 km (subsequent pings preserve them):
+
+```bash
+python3 scripts/life-sync/update_health.py \
+  --import-health-export ~/Downloads/export.zip \
+  --goal-steps 12000 \
+  --goal-active-energy-kcal 600 \
+  --goal-distance-km 10
+```
+
+For ongoing updates, update the existing **Life Steps Ping** Shortcut using the
+three-metric checklist below (rename it **Life Fitness Ping** if desired).
+**This is a one-time manual phone step: `shortcuts sign` is broken on this Mac,
+so do not try to generate/sign/install the Shortcut from the repo or macOS.
+Make the edits manually on the iPhone in the Shortcuts app.** Replace the old
+placeholder Authorization value directly on the phone with the
+repository-scoped token below; never print or save that token in the repo.
+Run the Shortcut once on the phone and allow access to all three Health types.
+Raw Health samples never leave the iPhone. The Shortcut sends only today's
+sums; the workflow validates and rounds them before publication.
 
 **Create a fine-grained PAT** (GitHub → Settings → Developer settings →
 Fine-grained tokens):
@@ -244,17 +316,20 @@ Fine-grained tokens):
   `repository_dispatch`).
 - Short expiry is fine; regenerate and paste into the Shortcut when it expires.
 
-**Build the Shortcut** (iOS Shortcuts app):
+**Build/update the Shortcut** (iOS Shortcuts app):
 
-1. **Find Health Samples**: Type `Steps`, Start Date `is today`. (If your iOS
-   version offers the simpler "Get Health Sample" / "Find Health Samples"
-   action, pick Step Count and today.)
-2. **Calculate Statistics**: Sum of the samples. (If no samples exist, set
-   the result to 0 with an If / Otherwise.)
-3. **Format Date**: Current Date, Date Format `ISO 8601` (or Custom
-   `yyyy-MM-dd`), include time off → gives `YYYY-MM-DD`.
-4. *(Optional but recommended)* **Get Contents of URL** to test, or go
-   straight to the dispatch action:
+1. **Find Health Samples — Steps**: Type `Step Count`, Start Date `is today`.
+   Add **Calculate Statistics → Sum** of those samples. Name the result
+   `Steps total`.
+2. **Find Health Samples — Active Energy**: Type `Active Energy`, Start Date
+   `is today`. Add **Calculate Statistics → Sum** and name it `Energy total`.
+   Use kilocalories when sending it below.
+3. **Find Health Samples — Distance**: Type `Walking + Running Distance`,
+   Start Date `is today`. Add **Calculate Statistics → Sum** and name it
+   `Distance total`. Use kilometres when sending it below.
+4. **Format Date**: Current Date, Date Format Custom `yyyy-MM-dd`, include time
+   off → gives `YYYY-MM-DD`. Use the phone's current local date.
+5. **Get Contents of URL**:
    - URL:
      `https://api.github.com/repos/sambharia/sambharia.com/dispatches`
    - Method: **POST**
@@ -262,40 +337,54 @@ Fine-grained tokens):
      - `Authorization: Bearer <your fine-grained PAT>`
      - `Accept: application/vnd.github+json`
      - `Content-Type: application/json`
-   - Request Body: **JSON**:
+   - Request Body: **JSON**. Use the three sum variables and formatted date,
+     not typed example numbers.
 
-     ```json
-     {
-       "event_type": "life-health",
-       "client_payload": {
-         "date": "2026-12-19",
-         "steps": 10482
-       }
-     }
+     In the Shortcuts JSON editor, use these exact field names and select the
+     variables created above (the angle-bracket names below mean **insert the
+     variable**, not literal text):
+
+     ```text
+     event_type                  Text: life-health
+     client_payload              Dictionary
+       date                      Text variable: Formatted Date
+       steps                     Number variable: Steps total
+       active_energy_kcal        Number variable: Energy total
+       distance_km               Number variable: Distance total
      ```
 
-     In Shortcuts, use the magic variables for the formatted date and the
-     summed steps inside the JSON fields.
-5. Name it (e.g. "Life Steps Ping"). Test it once manually: the GitHub
-   Actions tab should show a workflow run called `repository_dispatch`, commit
-   `Update steps snapshot`, then build/deploy. `_data/life/steps.json` flips
-   to `"sample": false` with the rounded value.
-6. **Automation**: Shortcuts → Automation → **New Automation** → Time of Day
+     Keep `steps`, `active_energy_kcal`, and `distance_km` numeric, not quoted
+     strings. Energy must be kcal and Distance must be km. For each metric,
+     handle **no samples** honestly: omit that JSON field rather than
+     substituting a plausible value. A real zero total may be sent as zero.
+     Steps-only payloads remain supported during the transition.
+
+6. Test it once manually on the phone: the GitHub Actions tab should show a
+   `repository_dispatch` run, commit `Update Fitness snapshot`, then
+   build/deploy. `_data/life/fitness.json` contains the rounded values with
+   `"sample": false`.
+7. **Automation**: Shortcuts → Automation → **New Automation** → Time of Day
    → e.g. **23:50 daily**, Run Immediately, run the shortcut.
 
 Details:
 
-- `update_health.py` validates steps (`0..200000`, rounded to nearest 100) and
+- `update_health.py` validates steps (`0..200000`, nearest 100), active energy
+  (`0..20000` kcal, nearest 10), distance (`0..500` km, nearest 0.1), and
   `date` (`YYYY-MM-DD`, within the last 14 days; omitted means today in
-  `Asia/Kolkata`). Invalid payloads are ignored with no data change.
-- It keeps up to 60 days of history in `steps.json`, recomputes the current
-  week (Mon–Sun), the day-over-day percentage, and the streak. The first real
-  ping replaces the sample week/hour history.
-- The workflow commits `_data/life/steps.json` with `GITHUB_TOKEN`
+  `Asia/Kolkata`). Any invalid supplied metric rejects the whole payload with
+  no data change.
+- At least one metric is required. Partial pings preserve previously recorded
+  values for that day; omitted metrics are never fabricated. A new day with no
+  Steps value does not inherit yesterday's Steps.
+- The snapshot keeps up to 60 recorded dates, today's available totals,
+  configurable goals, the current week (Mon–Sun), day-over-day Steps change,
+  and consecutive nonzero Steps streak. The first real ping replaces sample
+  history.
+- The workflow commits only `_data/life/fitness.json` with `GITHUB_TOKEN`
   (`contents: write`) and pushes before building. `GITHUB_TOKEN` pushes do
   not retrigger workflows, so there is no loop.
-- A daily PAT expiry or missing Shortcut run simply leaves the previous
-  snapshot in place.
+- A daily PAT expiry, missing metric, or missing Shortcut run leaves the last
+  valid snapshot in place.
 
 ### Shipping (nothing to set up)
 
@@ -305,23 +394,88 @@ The card renders a static fallback from `_data/life/shipping.yml` and then
 that YAML file if needed.
 
 The contribution heatmap uses the same public graph as the GitHub profile.
-The local sync caches 371 public day counts in `_data/life/contributions.json`
-once/day; the browser can fetch the public graph if that snapshot is absent.
-Every day has a hover/focus label and clicking it opens the GitHub profile.
+The local sync normalizes its dates into Sunday-first weeks in
+`_data/life/contributions.json` once/day; the browser can fetch the public graph
+if that snapshot is absent. GitHub's boundary weeks can be partial, so the cache
+has 371 cells including explicit empty boundary placeholders with null counts.
+Those placeholders never count as contributions and are not interactive. Every
+real day has a hover/focus label and clicking it opens the GitHub profile.
+Tooltip-less real cells retain unknown counts rather than fabricated zeros.
 No token or private contribution data is needed.
 
-### Places (manual)
+### Location (manual)
 
-Edit `_data/life/places.yml` (country code, label, note, `home: true` for
-India). Then regenerate the SVG include:
+Edit `_data/life/location.yml` to maintain the city label and visited-country
+list. The tile shows Bengaluru, India only, plus India, Japan, Thailand, and
+UAE in the visited list. Do not add an exact position, street/neighbourhood
+detail, or device-derived location.
+
+The committed `assets/images/life/location-map.svg` is a simplified city
+boundary generated from public OpenStreetMap data (ODbL; relation 7902476).
+To regenerate this one-off local asset, run:
 
 ```bash
-python3 scripts/build_places_map.py
+python3 scripts/build_location_map.py
 ```
 
-It downloads Natural Earth 110m GeoJSON and writes `_includes/life-map.svg`
-(committed output). The current map highlights India (home), Japan, Thailand,
-and UAE (`Dubai, UAE`).
+For fully offline regeneration, save a Nominatim GeoJSON response outside the
+repository and pass `--input <geojson>`. The generator writes only the
+self-contained SVG; neither the Jekyll build nor the browser requests map
+data. Keep the visible OpenStreetMap copyright link when using this asset.
+
+### Weather (Open-Meteo, no API key)
+
+Add a `weather` object to the private `~/.config/life-sync/config.json` with
+`city_label`, `latitude`, and `longitude`. Use a published **city centre**, not
+a home, device, street, or neighbourhood position. Restrict the file to mode
+`600`; do not copy these values into the repository, tickets, chat, or logs.
+The local installer preserves this block when it updates the config.
+
+The hourly sync requests current temperature, apparent temperature, humidity,
+precipitation, wind, and weather code from Open-Meteo. No key, cookies, GPS, or
+browser request is used. The public `_data/life/weather.json` contains only
+rounded/current conditions, a weather code, `sample`, source, observation time,
+and sync time. The visible label reuses the city-level Location data; the
+private config label and coordinates are never copied to the snapshot.
+
+A fresh snapshot suppresses repeat requests for one hour. Use
+`--force-weather` to bypass that cache, or `--skip-weather` to leave the tile
+untouched during a manual sync. With a real snapshot, missing/invalid config,
+transport errors, and unexpected responses keep it byte-for-byte. With no real
+snapshot, missing/invalid config writes null weather values and displays **Not
+connected**, never fabricated conditions.
+
+### Photos (manual, user-approved public posts)
+
+Photos are curated, not synchronized. Use only images from public posts that
+Siddharth supplied or explicitly approved. Keep original downloads outside
+the repository. For each approved image, download it once, inspect it for
+private/sensitive content, resize and compress it, and save an optimized JPEG
+to `assets/images/photos/`. Strip EXIF, GPS/location, XMP, comments, and other
+metadata during processing; do not publish original files or metadata dumps.
+Do not scrape X at runtime or hotlink remote social-media images.
+
+Maintain `_data/photos.yml` with a local `/assets/images/photos/...` `src`,
+useful concise `alt` text, a public-safe `caption`, and exactly one
+`featured: true` entry. The featured local image appears in the Photos tile;
+the same collection populates `/photos/`. Keep captions/alt text city-level
+or coarser and free of exact coordinates, private paths, embedded URLs, and
+unintended people/private detail. Photo data and assets are PR-only, never
+owned by hourly auto-push.
+
+### What I use, Socials, Blog, and Theme toggle (no sync setup)
+
+- **What I use** reads `_data/life/uses.yml`: MacBook Air M1, AirPods Pro 3,
+  and iPhone 13 only. Keep it hardware-only; changes go through a PR.
+- **Socials** reads `_data/life/socials.yml` and mirrors the site's existing
+  public X, GitHub, LinkedIn, and Email links. Update all corresponding site
+  links together through a PR.
+- **Blog** selects the latest existing `site.notes` entry by
+  `last_modified_at_timestamp` at Jekyll build time. It needs no CMS, feed,
+  credentials, or separate data file; publish notes normally through a PR.
+- **Theme toggle** switches between dark (default) and light, storing only
+  `life-theme` in that browser's `localStorage`. The early head bootstrap
+  applies the choice before styles. There is no server-side setting.
 
 ---
 
@@ -331,6 +485,9 @@ and UAE (`Dubai, UAE`).
 # Everything configured, no push:
 python3 scripts/life-sync/sync.py --repo . --no-push
 
+# Force an hourly weather refresh:
+python3 scripts/life-sync/sync.py --repo . --no-push --force-weather
+
 # Force a daily source to refetch today:
 python3 scripts/life-sync/sync.py --repo . --no-push --force-hevy
 python3 scripts/life-sync/sync.py --repo . --no-push --force-x
@@ -338,56 +495,124 @@ python3 scripts/life-sync/sync.py --repo . --no-push --force-site
 python3 scripts/life-sync/sync.py --repo . --no-push --force-shipping
 
 # Skip selected sources:
-python3 scripts/life-sync/sync.py --repo . --no-push --skip-listening --skip-hevy --skip-x --skip-site
+python3 scripts/life-sync/sync.py --repo . --no-push --skip-listening --skip-hevy --skip-x --skip-site --skip-weather
 ```
 
-With `auto_push` in config (or `--push`), changes are committed and pushed
-after all sources run. `--import-hevy-csv` and `--import-x-csv` write their
-snapshot and exit without pushing; commit/push those yourself or re-run the
-sync with `--push`.
+With `auto_push` in config (or `--push`), only the allowlisted generated files
+listed in section 2 are committed and pushed after all sources run.
+`--import-hevy-csv` and `--import-x-csv` write their snapshot and exit without
+pushing. In a development branch, ship those changes through a PR; in the
+dedicated clean `main` checkout, an explicit later `--push` can publish the
+generated snapshot. The Health importer also only writes locally—review its
+aggregated output and ship it through a PR.
 
 ---
 
-## 5. Moving to a new Mac
+## 5. Verify the dashboard and automation
 
-1. Clone the repo and run `bash scripts/life-sync/install.sh` (this replaces
-   the old LaunchAgent on the same label).
-2. Copy `~/.config/life-sync/` securely from the old Mac (or re-run the
-   helpers: YT Music headers, Hevy token, X request, GA4 key). Do not put it
-   in git/cloud notes.
-3. On the old Mac run `bash scripts/life-sync/uninstall.sh --purge`.
-4. Apple Books reading works on the new Mac once your library syncs there.
+Run these checks from the development worktree without reading private config
+or copying personal values into terminal output:
+
+```bash
+python3 -m unittest discover -s scripts/life-sync -p 'test_*.py'
+bundle exec jekyll build --destination <outside-the-repo-site-directory>
+git status --short
+```
+
+The unittest suite is stdlib-only and uses synthetic/no-network source tests;
+it also checks all 14 tile contracts, auto-publish ownership, rounded Health
+handling, local metadata-stripped Photos, and public-only Listening. The
+Jekyll build must finish successfully. `git status --short` should show only
+the intended documentation/content changes before a manual commit, and be
+empty afterward.
+
+Then verify the generated site, using local browser tooling if available:
+
+1. `/life/` contains all 14 tiles, including Photos linking to a populated
+   `/photos/`, What I use/Socials/Blog content, and an accessible Theme
+   switch. Refresh after switching to confirm persistence. Check desktop and
+   mobile widths, keyboard focus, chart labels, and the reachable Life nav.
+2. Every unconnected source-backed tile says **Not connected** with no
+   plausible fixture activity. Connected tiles show their last good snapshot;
+   Listening says **Songs on repeat**, not chronological history.
+3. Run one no-push local sync in the dedicated automation checkout. Confirm
+   `launchctl print gui/$UID/com.sambharia.life-sync` reports the agent and
+   that its log contains no private config values or coordinates. Do not
+   paste that log publicly without reviewing it.
+4. With auto-push enabled, verify the next published commit contains only
+   generated files from the allowlist. Confirm no unrelated development
+   files changed and that GitHub Pages rebuilds `/life/`.
+5. Run the updated Health Shortcut manually on the iPhone. In Actions,
+   confirm ingestion, the Fitness-only commit, and deployment. Verify only
+   that all three rounded totals/rings appear—not their raw samples.
+6. For a Health backfill, inspect the generated snapshot locally to confirm
+   all three rounded histories and goals exist, at most 60 dates are kept,
+   and no source/device/raw-record fields appear before opening a PR.
+7. For Weather, verify the public snapshot has conditions/timestamps but no
+   city-label/coordinate keys, and the visible city is Location's public
+   city-level label. Never print the private config to perform this check.
+8. For Photos, verify every data entry points to an existing local JPEG, one
+   image is featured, gallery images load, and metadata/originals/remote
+   hotlinks are absent.
 
 ---
 
-## 6. Troubleshooting
+## 6. Moving to a new Mac
+
+1. On the old Mac, run `bash scripts/life-sync/uninstall.sh` so only one
+   LaunchAgent owns hourly publication. Keep its private config temporarily
+   for the secure transfer.
+2. Prepare a dedicated clean checkout of `main` on the new personal Mac and
+   run `bash scripts/life-sync/install.sh --auto-push`.
+3. Copy `~/.config/life-sync/` securely from the old Mac, or re-run only the
+   needed helpers for Hevy, X, and GA4. Listening needs no YouTube Music
+   headers. Preserve directory/file permissions; do not put config in git,
+   chat, tickets, or cloud notes. Re-add Weather's city-centre block privately
+   without copying it into shell history or output.
+4. Run a no-push sync and the verification steps above before relying on the
+   new agent. Apple Books works once the library syncs to the new Mac.
+5. After verification, purge the old Mac with
+   `bash scripts/life-sync/uninstall.sh --purge`. The iPhone Health Shortcut
+   stays independent of this migration.
+
+---
+
+## 7. Troubleshooting
 
 - **Nothing updates**: `tail -f ~/Library/Logs/life-sync.log`; run
   `python3 scripts/life-sync/sync.py --repo . --no-push --verbose`.
-- **A card still shows sample values**: its source isn't configured yet
-  (missing file in `~/.config/life-sync/`) or the first sync hasn't run.
+- **A source-backed tile still shows Not connected**: its source isn't
+  configured yet (missing local config or public shelf) or the first sync
+  hasn't run. The metrics must remain zero/null/empty, never sample fixtures.
 - **`401`/`403`**: Hevy/X session or token expired — recopy with
   `save_headers.py hevy|x`; for GA4 check service-account Viewer access and
   that the property id is numeric. YT Music is public and needs no recopy.
-- **`404` from X**: the `ContentPostListQuery` id rotated — recopy the request
-  with `save_headers.py x`.
+- **`404` from X**: the current `contentPageQuery` id (or the older supported
+  `ContentPostListQuery` id, if used) rotated — recopy the request with
+  `save_headers.py x`.
 - **`git push` failed**: the Mac's git credentials don't allow pushing;
   check `git -C <repo> push` manually (installer's agent uses your normal git
   credential helper).
-- **Steps workflow ignored my ping**: check the payload JSON matches
-  `event_type: life-health`, steps is a number, and the PAT has Contents:
-  read/write on the repo; look at the workflow run's "Ingest health ping" log.
+- **Fitness workflow ignored my ping**: check the payload JSON matches
+  `event_type: life-health`, every supplied metric is numeric and in range,
+  and the PAT has Contents: read/write on the repo; look at the workflow run's
+  "Ingest health ping" log.
 - **Tests**: `python3 -m unittest discover -s scripts/life-sync -p 'test_*.py'`
   (stdlib only; no network or secrets needed).
 
 ---
 
-## 7. Privacy notes
+## 8. Privacy notes
 
-- The repo publishes only aggregated/rounded values: rounded steps (nearest
-  100) and a 60-day date history, workout volume/PRs/last workout, book title
-  and progress, current/recent tracks, X post-level aggregate metrics and one
-  public top-post snippet, site pageview totals/top path, manual places.
+- The repo publishes only aggregated/rounded values: Steps (nearest 100),
+  Active Energy (nearest 10 kcal), Walking/Running Distance (nearest 0.1 km),
+  and up to 60 daily dates, workout volume/PRs/last workout, book title
+  and progress, public on-repeat tracks, X post-level aggregate metrics and one
+  public top-post snippet, site pageview totals/top path, manual city-level
+  Location label and visited countries, and rounded/current city-level Weather
+  conditions. Location never includes an exact position, neighbourhood detail,
+  device-derived data, or a live map request. Weather never includes the
+  configured city label or coordinates; those remain only in private config.
 - Credentials, cookies, raw Health samples, GA4 service-account keys, and
   browser cURLs are never committed or logged. Helpers never echo secret
   values.
@@ -396,7 +621,7 @@ sync with `--push`.
 
 ---
 
-## 8. Phase 2 (recorded, not built yet): Bike odometer
+## 9. Phase 2 (recorded, not built yet): Bike odometer
 
 Siddharth also owns a bike and wants to track its odometer. Planned idea, to
 be built after the current cards:

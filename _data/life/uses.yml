@@ -1,0 +1,8 @@
+# Static hardware list (manual). Hardware only.
+devices:
+  - name: "MacBook Air M1"
+    kind: "Laptop"
+  - name: "AirPods Pro 3"
+    kind: "Earbuds"
+  - name: "iPhone 13"
+    kind: "Phone"

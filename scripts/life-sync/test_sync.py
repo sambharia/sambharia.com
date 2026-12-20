@@ -6,18 +6,20 @@ from __future__ import annotations
 import contextlib
 import io
 import json
+import os
 import re
 import sqlite3
 import stat
-import zipfile
+import subprocess
 import sys
 import tempfile
-import zipfile
 import unittest
 import urllib.error
 import urllib.parse
-from datetime import datetime, timedelta, timezone
+import zipfile
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
+from unittest import mock
 from zoneinfo import ZoneInfo
 
 SCRIPT_DIR = Path(__file__).resolve().parent
@@ -111,6 +113,21 @@ class ReadingTests(unittest.TestCase):
         self.assertIsNone(sync.summarize_reading([], NOW, TZ))
         self.assertIsNone(sync.summarize_reading(rows[:0], NOW, TZ))
 
+    def test_summarize_suppresses_inconsistent_page_metadata(self):
+        rows = [{
+            "title": "Current Book",
+            "author": "C. Author",
+            "progress": 0.019,
+            "last_opened": datetime(2026, 12, 19, 9, tzinfo=TZ),
+            "finished_at": None,
+            "finished": False,
+            "pages": 1,
+        }]
+        result = sync.summarize_reading(rows, NOW, TZ)
+        self.assertEqual(result["progress_pct"], 1.9)
+        self.assertIsNone(result["current_page"])
+        self.assertIsNone(result["total_pages"])
+
     def test_read_books_rows_filters_hidden_and_sample(self):
         with tempfile.TemporaryDirectory() as tmp:
             db = Path(tmp) / "BKLibrary-test.sqlite"
@@ -149,151 +166,41 @@ class ReadingTests(unittest.TestCase):
             self.assertFalse(row["finished"])
 
 
-class ListeningTests(unittest.TestCase):
-    def _history(self):
-        return [
-            {
-                "videoId": "abc",
-                "title": "Song A",
-                "artists": [{"name": "Artist A"}],
-                "album": {"name": "Album A"},
-                "duration": "4:05",
-                "duration_seconds": 245,
-                "thumbnails": [{"url": "https://img/small"}, {"url": "https://img/big"}],
-            },
-            # Duplicate of the current track: excluded from "recent".
-            {"videoId": "abc", "title": "Song A", "artists": [{"name": "Artist A"}]},
-            {"videoId": "", "title": "No video"},
-            {"title": "Missing id"},
-            {
-                "videoId": "def",
-                "title": "Song B",
-                "artists": [{"name": "Artist B"}, {"name": "Artist C"}],
-                "album": {"name": "Album B"},
-                "duration": "3:20",
-                "thumbnails": [],
-            },
-            {
-                "videoId": "ghi",
-                "title": "Song C",
-                "artists": [{"name": "Artist D"}],
-                "duration_seconds": 61,
-            },
-        ]
-
-    def test_summarize_listening_history(self):
-        result = sync.summarize_listening(self._history())
-        self.assertEqual(result["title"], "Song A")
-        self.assertEqual(result["artist"], "Artist A")
-        self.assertEqual(result["album"], "Album A")
-        self.assertEqual(result["duration"], "4:05")
-        self.assertEqual(result["url"], "https://music.youtube.com/watch?v=abc")
-        self.assertEqual(result["art_url"], "https://img/big")
-        self.assertFalse(result["is_playing"])
-        self.assertFalse(result["sample"])
-        self.assertEqual([t["title"] for t in result["recent"]], ["Song B", "Song C"])
-        self.assertEqual(result["recent"][0]["artist"], "Artist B, Artist C")
-        self.assertEqual(result["recent"][1]["duration"], "1:01")
-        self.assertIsNone(sync.summarize_listening([]))
-        self.assertIsNone(sync.summarize_listening("nope"))
-
-    def test_sync_listening_saves_snapshot_and_skips_unchanged(self):
+class PublicOnlyListeningTests(unittest.TestCase):
+    def test_main_never_dispatches_private_history_without_public_config(self):
         with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            headers = tmp_path / "ytmusic_headers.json"
-            headers.write_text(
-                json.dumps(
-                    {"authorization": "SAPISIDHASH 1_x", "cookie": "SID=1", "x-goog-authuser": "0"}
-                ),
-                encoding="utf-8",
-            )
-            data_dir = tmp_path / "_data/life"
-            data_dir.mkdir(parents=True)
-            existing = {
-                "sample": True,
-                "title": "Sample",
-                "recent": [],
-                "updated_at": "2026-12-19T18:30:00+05:30",
-            }
-            (data_dir / "music.json").write_text(json.dumps(existing), encoding="utf-8")
+            root = Path(tmp)
+            (root / "_data/life").mkdir(parents=True)
+            (root / "config").mkdir()
+            args = [
+                "--repo", str(root),
+                "--config-dir", str(root / "config"),
+                "--no-push",
+                "--skip-reading",
+                "--skip-shipping",
+                "--skip-hevy",
+                "--skip-site",
+                "--skip-x",
+                "--skip-weather",
+            ]
+            with mock.patch.object(sync, "sync_listening", create=True) as private_history:
+                self.assertEqual(sync.main(args), 0)
+            private_history.assert_not_called()
 
-            calls = []
-
-            class FakeClient:
-                def __init__(self, auth):
-                    calls.append(auth)
-
-                def get_history(self):
-                    return self._history()
-
-            FakeClient._history = self._history
-
-            changed = sync.sync_listening(
-                headers, data_dir, NOW, client_factory=lambda h: FakeClient(h)
-            )
-            self.assertTrue(changed)
-            saved = json.loads((data_dir / "music.json").read_text(encoding="utf-8"))
-            self.assertFalse(saved["sample"])
-            self.assertEqual(saved["title"], "Song A")
-            self.assertEqual(calls[0]["cookie"], "SID=1")
-            self.assertEqual(calls[0]["x-goog-authuser"], "0")
-            self.assertEqual(stat.S_IMODE(headers.stat().st_mode), 0o600)
-
-            # Same data an hour later -> no rewrite, so no hourly commit churn.
-            changed_again = sync.sync_listening(
-                headers,
-                data_dir,
-                NOW + timedelta(hours=1),
-                client_factory=lambda h: FakeClient(h),
-            )
-            self.assertFalse(changed_again)
-
-    def test_sync_listening_keeps_last_snapshot_on_auth_or_network_error(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            headers = tmp_path / "ytmusic_headers.json"
-            headers.write_text(
-                json.dumps({"authorization": "SAPISIDHASH x", "cookie": "SID=1"}),
-                encoding="utf-8",
-            )
-            data_dir = tmp_path / "data"
-            data_dir.mkdir()
-            path = data_dir / "music.json"
-            path.write_text('{"title": "Last good"}\n', encoding="utf-8")
-            before = path.read_bytes()
-
-            class AuthFail:
-                def __init__(self, auth):
-                    pass
-
-                def get_history(self):
-                    raise RuntimeError("Server returned HTTP 401: Unauthorized")
-
-            class NetFail(AuthFail):
-                def get_history(self):
-                    raise TimeoutError("timed out")
-
-            for factory in (lambda h: AuthFail(h), lambda h: NetFail(h)):
-                with self.assertLogs("life-sync", level="INFO") as logs:
-                    changed = sync.sync_listening(headers, data_dir, NOW, client_factory=factory)
-                self.assertFalse(changed)
-                self.assertEqual(path.read_bytes(), before)
-                self.assertTrue(any("keeping the last snapshot" in m for m in logs.output))
-
-    def test_sync_listening_missing_or_invalid_headers(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            data_dir = tmp_path / "data"
-            data_dir.mkdir()
-            missing = tmp_path / "missing.json"
-            self.assertFalse(
-                sync.sync_listening(missing, data_dir, NOW, client_factory=lambda h: None)
-            )
-            bad = tmp_path / "bad.json"
-            bad.write_text(json.dumps({"authorization": "SAPISIDHASH x"}), encoding="utf-8")
-            self.assertFalse(
-                sync.sync_listening(bad, data_dir, NOW, client_factory=lambda h: None)
-            )
+    def test_public_only_sync_and_setup_have_no_private_history_importer(self):
+        for path in (
+            sync.__file__,
+            Path(save_headers.__file__),
+            SCRIPT_DIR / "install.sh",
+            SCRIPT_DIR / "requirements.txt",
+        ):
+            text = Path(path).read_text()
+            self.assertNotIn("ytmusicapi", text)
+            self.assertNotIn("get_history", text)
+            self.assertNotIn("private_history", text)
+        with self.assertRaises(SystemExit):
+            with contextlib.redirect_stderr(io.StringIO()):
+                save_headers.main(["ytmusic"])
 
 
 class LiftingTests(unittest.TestCase):
@@ -522,18 +429,336 @@ class LiftingTests(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [path])
 
 
+class WeatherTests(unittest.TestCase):
+    def test_missing_config_fails_soft_without_fetching_or_rewriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "weather.json"
+            path.write_text('{"sample": true, "temperature_c": null}\n', encoding="utf-8")
+            before = path.read_bytes()
+
+            def unexpected(*args, **kwargs):
+                self.fail("Weather must not fetch without private configuration")
+
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                changed = sync.sync_weather({}, data_dir, NOW, opener=unexpected)
+
+            self.assertTrue(changed)
+            saved = json.loads(path.read_text())
+            self.assertTrue(saved["sample"])
+            self.assertIsNone(saved["temperature_c"])
+            self.assertIsNone(saved["condition"])
+            before = path.read_bytes()
+            self.assertTrue(any("not configured" in message for message in logs.output))
+            incomplete = {"weather": {"latitude": 1, "longitude": 2}}
+            with self.assertLogs("life-sync", level="INFO"):
+                self.assertFalse(sync.sync_weather(
+                    incomplete, data_dir, NOW, opener=unexpected
+                ))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_injected_response_writes_rounded_public_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            requests = []
+
+            def opener(request, timeout=30):
+                requests.append(request)
+                return io.BytesIO(json.dumps({
+                    "latitude": 12.345678,
+                    "longitude": 77.123456,
+                    "timezone": "Asia/Kolkata",
+                    "current": {
+                        "time": "2026-12-19T18:00",
+                        "temperature_2m": 26.66,
+                        "apparent_temperature": 28.42,
+                        "relative_humidity_2m": 66.6,
+                        "precipitation": 0.04,
+                        "weather_code": 3,
+                        "is_day": 1,
+                        "wind_speed_10m": 11.76,
+                    },
+                }).encode("utf-8"))
+
+            config = {"weather": {
+                "city_label": "Private city label",
+                "latitude": 12.345678,
+                "longitude": 77.123456,
+            }}
+            changed = sync.sync_weather(config, data_dir, NOW, opener=opener)
+
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "weather.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved, {
+                "sample": False,
+                "source": "open_meteo",
+                "temperature_c": 27,
+                "feels_like_c": 28,
+                "humidity_pct": 67,
+                "precipitation_mm": 0.0,
+                "wind_kph": 12,
+                "weather_code": 3,
+                "condition": "Overcast",
+                "is_day": True,
+                "observed_at": "2026-12-19T18:00+05:30",
+                "updated_at": "2026-12-19T18:30:00+05:30",
+            })
+            serialized = json.dumps(saved)
+            for private_value in ["12.345678", "77.123456", "Private city label"]:
+                self.assertNotIn(private_value, serialized)
+
+            self.assertEqual(len(requests), 1)
+            parts = urllib.parse.urlsplit(requests[0].full_url)
+            self.assertEqual(parts.scheme, "https")
+            self.assertEqual(parts.netloc, "api.open-meteo.com")
+            self.assertEqual(parts.path, "/v1/forecast")
+            query = urllib.parse.parse_qs(parts.query)
+            self.assertEqual(query["latitude"], ["12.345678"])
+            self.assertEqual(query["longitude"], ["77.123456"])
+            self.assertEqual(query["temperature_unit"], ["celsius"])
+            self.assertEqual(query["wind_speed_unit"], ["kmh"])
+
+    def test_error_keeps_last_good_snapshot_and_does_not_log_private_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "weather.json"
+            last_good = {
+                "sample": False,
+                "temperature_c": 24,
+                "condition": "Light rain",
+                "updated_at": "2026-12-19T17:30:00+05:30",
+            }
+            path.write_text(json.dumps(last_good) + "\n", encoding="utf-8")
+            before = path.read_bytes()
+            config = {"weather": {
+                "city_label": "Private city label",
+                "latitude": 12.345678,
+                "longitude": 77.123456,
+            }}
+
+            def failing_opener(request, timeout=30):
+                raise urllib.error.URLError("private details must not be logged")
+
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                changed = sync.sync_weather(config, data_dir, NOW, opener=failing_opener)
+
+            self.assertFalse(changed)
+            self.assertEqual(path.read_bytes(), before)
+            log_text = "\n".join(logs.output)
+            self.assertIn("keeping last snapshot", log_text)
+            for private_value in [
+                "12.345678",
+                "77.123456",
+                "Private city label",
+                "private details must not be logged",
+            ]:
+                self.assertNotIn(private_value, log_text)
+
+            with self.assertLogs("life-sync", level="WARNING"):
+                self.assertFalse(sync.sync_weather(
+                    config,
+                    data_dir,
+                    NOW,
+                    opener=lambda request, timeout=30: io.BytesIO(b"{}"),
+                ))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_fresh_snapshot_is_cached_for_one_hour_and_force_can_refetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "weather.json"
+            path.write_text(json.dumps({
+                "sample": False,
+                "temperature_c": 25,
+                "updated_at": NOW.isoformat(timespec="seconds"),
+            }), encoding="utf-8")
+            config = {"weather": {
+                "city_label": "Private city label",
+                "latitude": 12.345678,
+                "longitude": 77.123456,
+            }}
+            calls = []
+
+            def opener(request, timeout=30):
+                calls.append(request)
+                return io.BytesIO(json.dumps({
+                    "timezone": "Asia/Kolkata",
+                    "current": {
+                        "time": "2026-12-19T19:00",
+                        "temperature_2m": 24.2,
+                        "apparent_temperature": 25.1,
+                        "relative_humidity_2m": 70,
+                        "precipitation": 0,
+                        "weather_code": 2,
+                        "is_day": 1,
+                        "wind_speed_10m": 8,
+                    },
+                }).encode("utf-8"))
+
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                self.assertFalse(sync.sync_weather(
+                    config, data_dir, NOW + timedelta(minutes=30), opener=opener
+                ))
+            self.assertEqual(calls, [])
+            self.assertTrue(any("hourly cache is fresh" in message for message in logs.output))
+
+            stale = NOW + timedelta(hours=1, seconds=1)
+            self.assertTrue(sync.sync_weather(config, data_dir, stale, opener=opener))
+            self.assertEqual(len(calls), 1)
+
+            # --force-weather bypasses freshness; identical values do not churn a commit.
+            before = path.read_bytes()
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                self.assertFalse(sync.sync_weather(
+                    config, data_dir, stale + timedelta(minutes=5), opener=opener, force=True
+                ))
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue(any("unchanged" in message for message in logs.output))
+
+
 class HealthTests(unittest.TestCase):
     def test_rounding(self):
         self.assertEqual(update_health.round_steps(10482), 10500)
         self.assertEqual(update_health.round_steps(10450), 10500)
         self.assertEqual(update_health.round_steps(10449), 10400)
         self.assertEqual(update_health.round_steps(8), 0)
+        self.assertEqual(update_health.round_active_energy(496), 500)
+        self.assertEqual(update_health.round_active_energy(494), 490)
+        self.assertEqual(update_health.round_active_energy(4), 0)
+        self.assertEqual(update_health.round_distance(7.84), 7.8)
+        self.assertEqual(update_health.round_distance(7.85), 7.9)
+        self.assertEqual(update_health.round_distance(7.85 + 0.001), 7.9)
+
+    def test_three_metric_ping_rounds_merges_and_sets_default_goals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            changed, _ = update_health.apply_health_payload(
+                {
+                    "date": "2026-12-19",
+                    "steps": 10482,
+                    "active_energy_kcal": 496,
+                    "distance_km": 7.84,
+                },
+                data_dir,
+                NOW,
+                TZ,
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            self.assertEqual(saved["today"], 10500)
+            self.assertEqual(saved["today_active_energy_kcal"], 500)
+            self.assertEqual(saved["today_distance_km"], 7.8)
+            self.assertEqual(saved["goals"], {
+                "steps": 10000,
+                "active_energy_kcal": 500,
+                "distance_km": 8.0,
+            })
+            self.assertEqual(saved["history"], {"2026-12-19": 10500})
+            self.assertEqual(saved["active_energy_history"], {"2026-12-19": 500})
+            self.assertEqual(saved["distance_history"], {"2026-12-19": 7.8})
+            self.assertEqual(saved["week"][5]["value"], 10500)
+            self.assertEqual(saved["week"][5]["active_energy_kcal"], 500)
+            self.assertEqual(saved["week"][5]["distance_km"], 7.8)
+            self.assertEqual(saved["week_peaks"], {
+                "steps": 10500,
+                "active_energy_kcal": 500,
+                "distance_km": 7.8,
+            })
+            self.assertEqual(saved["goal_progress_pct"], {
+                "steps": 100,
+                "active_energy_kcal": 100,
+                "distance_km": 98,
+            })
+
+    def test_goal_progress_caps_at_ring_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {"steps": 20000, "active_energy_kcal": 1000, "distance_km": 16},
+                data_dir,
+                NOW,
+                TZ,
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["goal_progress_pct"], {
+                "steps": 100,
+                "active_energy_kcal": 100,
+                "distance_km": 100,
+            })
+
+    def test_steps_only_ping_does_not_fabricate_other_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {"date": "2026-12-19", "steps": 5200}, data_dir, NOW, TZ
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["today"], 5200)
+            self.assertNotIn("today_active_energy_kcal", saved)
+            self.assertNotIn("today_distance_km", saved)
+            self.assertEqual(saved["active_energy_history"], {})
+            self.assertEqual(saved["distance_history"], {})
+            self.assertNotIn("active_energy_kcal", saved["week"][5])
+            self.assertNotIn("distance_km", saved["week"][5])
+            self.assertEqual(saved["week_peaks"], {
+                "steps": 5200,
+                "active_energy_kcal": 1,
+                "distance_km": 1,
+            })
+            self.assertNotIn("active_energy_kcal", saved["goal_progress_pct"])
+            self.assertNotIn("distance_km", saved["goal_progress_pct"])
+
+    def test_partial_ping_preserves_previously_recorded_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {
+                    "date": "2026-12-19",
+                    "steps": 8000,
+                    "active_energy_kcal": 320,
+                    "distance_km": 5.6,
+                },
+                data_dir,
+                NOW,
+                TZ,
+            )
+            changed, _ = update_health.apply_health_payload(
+                {"date": "2026-12-19", "steps": 8600}, data_dir, NOW, TZ
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["today"], 8600)
+            self.assertEqual(saved["today_active_energy_kcal"], 320)
+            self.assertEqual(saved["today_distance_km"], 5.6)
+            self.assertEqual(saved["active_energy_history"], {"2026-12-19": 320})
+
+    def test_goals_are_configurable_and_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {"steps": 5000},
+                data_dir,
+                NOW,
+                TZ,
+                goals={"steps": 12000, "active_energy_kcal": 600, "distance_km": 10},
+            )
+            update_health.apply_health_payload(
+                {"steps": 6000}, data_dir, NOW, TZ
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["goals"], {
+                "steps": 12000,
+                "active_energy_kcal": 600,
+                "distance_km": 10.0,
+            })
 
     def test_first_real_ping_replaces_sample_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
-            steps_path = data_dir / "steps.json"
-            steps_path.write_text(
+            fitness_path = data_dir / "fitness.json"
+            fitness_path.write_text(
                 json.dumps(
                     {
                         "sample": True,
@@ -550,16 +775,21 @@ class HealthTests(unittest.TestCase):
                 {"steps": 10482, "date": "2026-12-19"}, data_dir, NOW, TZ
             )
             self.assertTrue(changed)
-            saved = json.loads(steps_path.read_text(encoding="utf-8"))
+            saved = json.loads(fitness_path.read_text(encoding="utf-8"))
             self.assertFalse(saved["sample"])
             self.assertEqual(saved["today"], 10500)
             self.assertEqual(saved["history"], {"2026-12-19": 10500})
             self.assertEqual(saved["streak_days"], 1)
             self.assertEqual(saved["vs_yesterday_pct"], 0)
             self.assertEqual(saved["today_index"], 5)
-            self.assertEqual([d["value"] for d in saved["week"]], [0, 0, 0, 0, 0, 10500, 0])
-            self.assertNotIn("goal", saved)
-            self.assertNotIn("distance_km", saved)
+            self.assertEqual([d.get("value") for d in saved["week"]], [None, None, None, None, None, 10500, None])
+            self.assertEqual(saved["goals"], {
+                "steps": 10000,
+                "active_energy_kcal": 500,
+                "distance_km": 8.0,
+            })
+            self.assertNotIn("today_active_energy_kcal", saved)
+            self.assertNotIn("today_distance_km", saved)
             self.assertEqual(saved["updated_at"], "2026-12-19T18:30:00+05:30")
 
             # Same ping again is a no-op.
@@ -568,6 +798,32 @@ class HealthTests(unittest.TestCase):
             )
             self.assertFalse(changed)
             self.assertIn("unchanged", message)
+
+    def test_energy_only_new_day_preserves_steps_streak_and_unknown_steps(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            for day, steps in (("2026-12-17", 3000), ("2026-12-18", 4000), ("2026-12-19", 5000)):
+                update_health.apply_health_payload(
+                    {"date": day, "steps": steps}, data_dir, NOW, TZ
+                )
+            changed, _ = update_health.apply_health_payload(
+                {"date": "2026-12-20", "active_energy_kcal": 320},
+                data_dir,
+                NOW + timedelta(days=1),
+                TZ,
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertNotIn("today", saved)
+            self.assertEqual(saved["today_active_energy_kcal"], 320)
+            self.assertEqual(saved["streak_days"], 3)
+            sunday = saved["week"][6]
+            self.assertEqual(sunday["date"], "2026-12-20")
+            self.assertNotIn("value", sunday)
+            self.assertNotIn("steps", sunday)
+            self.assertEqual(sunday["active_energy_kcal"], 320)
+            self.assertEqual(saved["history"]["2026-12-19"], 5000)
+            self.assertNotIn("2026-12-20", saved["history"])
 
     def test_next_day_delta_and_streak(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -579,12 +835,12 @@ class HealthTests(unittest.TestCase):
                 {"steps": 9000, "date": "2026-12-20"}, data_dir, nxt, TZ
             )
             self.assertTrue(changed)
-            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["today"], 9000)
             self.assertEqual(saved["vs_yesterday_pct"], -14)
             self.assertEqual(saved["streak_days"], 2)
             self.assertEqual(saved["today_index"], 6)
-            self.assertEqual([d["value"] for d in saved["week"]], [0, 0, 0, 0, 0, 10500, 9000])
+            self.assertEqual([d.get("value") for d in saved["week"]], [None, None, None, None, None, 10500, 9000])
             self.assertEqual(saved["updated_at"], nxt.isoformat(timespec="seconds"))
 
     def test_missing_date_uses_local_today(self):
@@ -594,13 +850,13 @@ class HealthTests(unittest.TestCase):
             now = datetime(2026, 12, 19, 20, 0, tzinfo=timezone.utc)
             changed, _ = update_health.apply_health_payload({"steps": 500}, data_dir, now, TZ)
             self.assertTrue(changed)
-            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["history"], {"2026-12-20": 500})
 
     def test_invalid_payloads_do_not_touch_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
-            path = data_dir / "steps.json"
+            path = data_dir / "fitness.json"
             path.write_text('{"sample": true, "today": 1}\n', encoding="utf-8")
             before = path.read_bytes()
             bad_payloads = [
@@ -612,6 +868,13 @@ class HealthTests(unittest.TestCase):
                 {"steps": True},
                 {"steps": "abc"},
                 {"steps": float("nan")},
+                {"active_energy_kcal": -1},
+                {"active_energy_kcal": 20001},
+                {"distance_km": -0.1},
+                {"distance_km": 501},
+                {"distance_km": "walked"},
+                {"steps": 100, "active_energy_kcal": -5},
+                {"steps": 100, "distance_km": 999},
                 {"steps": 100, "date": "2026/12/19"},
                 {"steps": 100, "date": "2026-02-30"},
                 {"steps": 100, "date": "2027-01-01"},
@@ -629,17 +892,24 @@ class HealthTests(unittest.TestCase):
             start = datetime(2026, 10, 1, 12, 0, tzinfo=TZ)
             for i in range(61):
                 update_health.apply_health_payload(
-                    {"steps": 1000 + i * 100, "date": (start + timedelta(days=i)).date().isoformat()},
+                    {
+                        "steps": 1000 + i * 100,
+                        "active_energy_kcal": 200 + i * 10,
+                        "distance_km": 1.0 + i / 10,
+                        "date": (start + timedelta(days=i)).date().isoformat(),
+                    },
                     data_dir,
                     start + timedelta(days=i),
                     TZ,
                 )
-            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(len(saved["history"]), 60)
+            self.assertEqual(len(saved["active_energy_history"]), 60)
+            self.assertEqual(len(saved["distance_history"]), 60)
             self.assertEqual(min(saved["history"]), "2026-10-02")
             self.assertEqual(max(saved["history"]), "2026-11-30")
 
-    def test_health_export_backfills_only_rounded_daily_steps(self):
+    def test_health_export_backfills_three_rounded_metrics(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             archive = Path(tmp) / "export.zip"
@@ -650,6 +920,18 @@ class HealthTests(unittest.TestCase):
  sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="249" />
 <Record type="HKQuantityTypeIdentifierStepCount"
  sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="300" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ sourceName="Test Phone" startDate="2023-08-03 10:00:00 +0530" value="50.2" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="211.4" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="250.3" />
+<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km"
+ sourceName="Test Phone" startDate="2023-08-03 10:00:00 +0530" value="0.4" />
+<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km"
+ sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="0.7" />
+<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km"
+ sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="0.75" />
 <Record type="HKQuantityTypeIdentifierHeartRate"
  startDate="2026-12-19 11:00:00 +0530" value="999" />
 </HealthData>"""
@@ -658,42 +940,129 @@ class HealthTests(unittest.TestCase):
             changed, message = update_health.import_health_export(archive, data_dir, NOW, TZ)
             self.assertTrue(changed)
             self.assertIn("2 rounded daily", message)
-            saved = json.loads((data_dir / "steps.json").read_text())
+            saved_text = (data_dir / "fitness.json").read_text()
+            saved = json.loads(saved_text)
             self.assertEqual(saved["history"], {"2023-08-03": 100, "2026-12-19": 500})
+            self.assertEqual(saved["active_energy_history"], {
+                "2023-08-03": 50,
+                "2026-12-19": 460,
+            })
+            self.assertEqual(saved["distance_history"], {
+                "2023-08-03": 0.4,
+                "2026-12-19": 1.5,
+            })
             self.assertEqual(saved["today"], 500)
-            self.assertNotIn("sourceName", (data_dir / "steps.json").read_text())
-            self.assertNotIn("HeartRate", (data_dir / "steps.json").read_text())
+            self.assertEqual(saved["today_active_energy_kcal"], 460)
+            self.assertEqual(saved["today_distance_km"], 1.5)
+            for raw in ["sourceName", "Test Phone", "HeartRate", "HKQuantityType"]:
+                self.assertNotIn(raw, saved_text)
+
+    def test_health_export_missing_metric_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            path = data_dir / "fitness.json"
+            path.write_text('{"sample": false, "today": 1000}')
+            archive = Path(tmp) / "export.zip"
+            xml = """<HealthData>
+<Record type="HKQuantityTypeIdentifierStepCount"
+ startDate="2026-12-19 10:00:00 +0530" value="1000" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ startDate="2026-12-19 10:00:00 +0530" value="300" />
+</HealthData>"""
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("apple_health_export/export.xml", xml)
+            with self.assertRaisesRegex(ValueError, "missing valid records for distance"):
+                update_health.import_health_export(archive, data_dir, NOW, TZ)
+            self.assertEqual(path.read_text(), '{"sample": false, "today": 1000}')
 
     def test_health_export_retains_latest_60_recorded_days(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             archive = Path(tmp) / "export.zip"
-            rows = [
-                f'<Record type="HKQuantityTypeIdentifierStepCount" '
-                f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1000 + day * 100}" />'
-                for day in range(1, 32)
-            ]
+            rows = []
+            for day in range(1, 32):
+                rows.append(
+                    f'<Record type="HKQuantityTypeIdentifierStepCount" '
+                    f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1000 + day * 100}" />'
+                )
+                rows.append(
+                    f'<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal" '
+                    f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{200 + day}" />'
+                )
+                rows.append(
+                    f'<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km" '
+                    f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1 + day / 10}" />'
+                )
+            rows.extend(
+                [
+                    '<Record type="HKQuantityTypeIdentifierStepCount" '
+                    'startDate="2026-12-01 10:00:00 +0530" value="3000" />',
+                    '<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal" '
+                    'startDate="2026-12-01 10:00:00 +0530" value="320" />',
+                    '<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km" '
+                    'startDate="2026-12-01 10:00:00 +0530" value="2.4" />',
+                ]
+            )
             xml = "<HealthData>" + "".join(rows) + "</HealthData>"
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("apple_health_export/export.xml", xml)
             changed, _ = update_health.import_health_export(archive, data_dir, NOW, TZ)
             self.assertTrue(changed)
-            saved = json.loads((data_dir / "steps.json").read_text())
-            self.assertEqual(len(saved["history"]), 31)
+            saved = json.loads((data_dir / "fitness.json").read_text())
+            self.assertEqual(len(saved["history"]), 32)
+            self.assertEqual(len(saved["active_energy_history"]), 32)
+            self.assertEqual(len(saved["distance_history"]), 32)
             self.assertEqual(min(saved["history"]), "2026-10-01")
-            self.assertEqual(max(saved["history"]), "2026-10-31")
+            self.assertEqual(max(saved["history"]), "2026-12-01")
             self.assertTrue(all(value % 100 == 0 for value in saved["history"].values()))
+            self.assertTrue(all(value % 10 == 0 for value in saved["active_energy_history"].values()))
+            self.assertTrue(all(
+                round(value * 10, 6) == int(round(value * 10))
+                for value in saved["distance_history"].values()
+            ))
+
+    def test_history_prunes_across_all_metric_dates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            start = datetime(2026, 10, 1, 12, 0, tzinfo=TZ)
+            # 60 days of steps, then an energy-only day pushes the oldest out.
+            for i in range(60):
+                update_health.apply_health_payload(
+                    {
+                        "steps": 1000 + i * 100,
+                        "date": (start + timedelta(days=i)).date().isoformat(),
+                    },
+                    data_dir,
+                    start + timedelta(days=i),
+                    TZ,
+                )
+            update_health.apply_health_payload(
+                {
+                    "active_energy_kcal": 300,
+                    "date": (start + timedelta(days=60)).date().isoformat(),
+                },
+                data_dir,
+                start + timedelta(days=60),
+                TZ,
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["history"]), 59)
+            self.assertEqual(min(saved["history"]), "2026-10-02")
+            self.assertEqual(saved["active_energy_history"], {"2026-11-30": 300})
+            self.assertEqual(saved["week"][0]["active_energy_kcal"], 300)
+            self.assertNotIn("today", saved)
 
     def test_invalid_health_export_does_not_touch_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             data_dir.mkdir()
-            path = data_dir / "steps.json"
+            path = data_dir / "fitness.json"
             path.write_text('{"sample": true, "today": 0}')
             archive = Path(tmp) / "empty.zip"
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("apple_health_export/export.xml", "<HealthData />")
-            with self.assertRaisesRegex(ValueError, "no valid step records"):
+            with self.assertRaisesRegex(ValueError, "missing valid records"):
                 update_health.import_health_export(archive, data_dir, NOW, TZ)
             self.assertEqual(path.read_text(), '{"sample": true, "today": 0}')
 
@@ -706,49 +1075,42 @@ class HealthTests(unittest.TestCase):
                 update_health.main(["--payload", '{"steps": 1234}', "--data-dir", tmp, "--now", "2026-12-19T18:30:00+05:30"]),
                 0,
             )
-            saved = json.loads((Path(tmp) / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((Path(tmp) / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["today"], 1200)
+
+    def test_cli_goal_flags_configure_fitness_goals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                update_health.main(
+                    [
+                        "--payload",
+                        '{"steps": 1234, "active_energy_kcal": 321, "distance_km": 4.2}',
+                        "--data-dir",
+                        tmp,
+                        "--now",
+                        "2026-12-19T18:30:00+05:30",
+                        "--goal-steps",
+                        "12000",
+                        "--goal-active-energy-kcal",
+                        "600",
+                        "--goal-distance-km",
+                        "10",
+                    ]
+                ),
+                0,
+            )
+            saved = json.loads((Path(tmp) / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["goals"], {
+                "steps": 12000,
+                "active_energy_kcal": 600,
+                "distance_km": 10.0,
+            })
+            self.assertEqual(saved["today"], 1200)
+            self.assertEqual(saved["today_active_energy_kcal"], 320)
+            self.assertEqual(saved["today_distance_km"], 4.2)
 
 
 class SaveHeadersTests(unittest.TestCase):
-    YT_CURL = (
-        "curl 'https://music.youtube.com/youtubei/v1/browse?alt=json' \\\n"
-        "  -H 'authorization: SAPISIDHASH 123_abc' \\\n"
-        "  -H 'cookie: SAPISID=abc; __Secure-3PSID=def' \\\n"
-        "  -H 'x-goog-authuser: 0' \\\n"
-        "  -H 'user-agent: Mozilla/5.0' \\\n"
-        "  -H 'content-length: 999' \\\n"
-        "  -H 'accept-encoding: gzip, br' \\\n"
-        "  --compressed"
-    )
-
-    def test_parse_ytmusic_curl(self):
-        headers = save_headers.extract_ytmusic_headers(self.YT_CURL)
-        self.assertEqual(headers["authorization"], "SAPISIDHASH 123_abc")
-        self.assertEqual(headers["cookie"], "SAPISID=abc; __Secure-3PSID=def")
-        self.assertEqual(headers["x-goog-authuser"], "0")
-        self.assertEqual(headers["user-agent"], "Mozilla/5.0")
-        self.assertNotIn("content-length", headers)
-        self.assertNotIn("accept-encoding", headers)
-
-    def test_ytmusic_raw_headers_and_validation(self):
-        raw = (
-            "authorization: SAPISIDHASH 1_x\n"
-            "cookie: SID=1\n"
-            "x-goog-authuser: 0\n"
-        )
-        headers = save_headers.extract_ytmusic_headers(raw)
-        self.assertEqual(headers["cookie"], "SID=1")
-        with self.assertRaises(ValueError):
-            save_headers.extract_ytmusic_headers("-H 'authorization: SAPISIDHASH 1_x'")
-        with self.assertRaises(ValueError):
-            save_headers.extract_ytmusic_headers("authorization: Bearer nope\ncookie: SID=1")
-        # ytmusicapi requires x-goog-authuser; default it when omitted.
-        headers = save_headers.extract_ytmusic_headers(
-            "authorization: SAPISIDHASH 1_x\ncookie: SID=1"
-        )
-        self.assertEqual(headers["x-goog-authuser"], "0")
-
     def test_hevy_token_extraction(self):
         curl = (
             "curl 'https://api.hevyapp.com/user_workouts_paged' \\\n"
@@ -776,17 +1138,13 @@ class SaveHeadersTests(unittest.TestCase):
             self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
             self.assertEqual(stat.S_IMODE(cfg.stat().st_mode), 0o700)
 
-            input_file = Path(tmp) / "curl.txt"
-            input_file.write_text(self.YT_CURL, encoding="utf-8")
+            input_file = Path(tmp) / "token.txt"
+            input_file.write_text("Bearer token\n", encoding="utf-8")
             code = save_headers.main(
-                ["ytmusic", "--file", str(input_file), "--config-dir", str(cfg)]
+                ["hevy", "--file", str(input_file), "--config-dir", str(cfg)]
             )
             self.assertEqual(code, 0)
-            saved = json.loads((cfg / "ytmusic_headers.json").read_text(encoding="utf-8"))
-            self.assertIn("authorization", saved)
-            self.assertEqual(stat.S_IMODE((cfg / "ytmusic_headers.json").stat().st_mode), 0o600)
-            # Output must never echo secret values.
-            self.assertNotIn("SAPISIDHASH 123_abc", saved.get("cookie", ""))
+            self.assertEqual((cfg / "hevy_token.txt").read_text(), "Bearer token\n")
 
 
 X_CURL_TEMPLATE = (
@@ -1044,12 +1402,16 @@ class SiteAnalyticsTests(unittest.TestCase):
             data_dir = tmp_path / "data"
             data_dir.mkdir()
             cfg_dir.mkdir()
-            self.assertFalse(
+            self.assertTrue(
                 analytics_sync.sync_analytics({}, cfg_dir, data_dir, NOW, TZ)
             )
+            sample = json.loads((data_dir / "site.json").read_text())
+            self.assertTrue(sample["sample"])
+            self.assertEqual(sample["daily"], [])
+            self.assertEqual(sample["pageviews"], 0)
             (cfg_dir / "ga4_service_account.json").write_text("{}", encoding="utf-8")
             with self.assertLogs("life-sync", level="WARNING") as logs:
-                self.assertFalse(
+                self.assertTrue(
                     analytics_sync.sync_analytics(
                         {"ga4_property_id": "G-NY98ZNQCHH"},
                         cfg_dir,
@@ -1060,11 +1422,13 @@ class SiteAnalyticsTests(unittest.TestCase):
                 )
             self.assertTrue(any("numeric GA4 property id" in m for m in logs.output))
             (cfg_dir / "ga4_service_account.json").unlink()
-            self.assertFalse(
+            self.assertTrue(
                 analytics_sync.sync_analytics(
                     {"ga4_property_id": "123456789"}, cfg_dir, data_dir, NOW, TZ
                 )
             )
+            self.assertTrue(json.loads((data_dir / "site.json").read_text())["sample"])
+
 
 
 class XAnalyticsTests(unittest.TestCase):
@@ -1784,33 +2148,448 @@ class PublicMediaAndGraphTests(unittest.TestCase):
             self.assertEqual((root / "assets/images/life/book-cover.jpg").read_bytes(), b"real-cover-bytes")
             self.assertFalse(media_sync.sync_reading_cover(rows, payload, root))
 
-    def _contributions_html(self, count=365):
+    def _contributions_html(self, weeks=53, final_days=7):
+        # GitHub emits complete Sunday-first weeks as columns. Some cells have
+        # no tooltip yet (for example the newest day); they must not be dropped.
         cells = []
         tips = []
-        for index in range(count):
-            cells.append(f'<td class="ContributionCalendar-day" data-date="2026-01-01" id="day-{index}" data-level="{index % 5}">')
-            label = "No contributions on January 1st." if index % 5 == 0 else f"{index % 5} contributions on January 1st."
-            tips.append(f'<tool-tip data-direction="n" for="day-{index}">{label}</tool-tip>')
+        start = date(2025, 12, 21)  # Sunday
+        for index in range((weeks - 1) * 7 + final_days):
+            current = start + timedelta(days=index)
+            count = index % 7
+            cells.append(
+                f'<td id="day-{index}" class="ContributionCalendar-day" '
+                f'data-level="{index % 5}" data-date="{current.isoformat()}">'
+            )
+            if index % 9:
+                label = (
+                    f"No contributions on {current.isoformat()}."
+                    if count == 0
+                    else f"{count} contributions on {current.isoformat()}."
+                )
+                tips.append(f'<tool-tip data-direction="n" for="day-{index}">{label}</tool-tip>')
         return "".join(cells + tips)
 
-    def test_contribution_graph_parser_and_sync(self):
+    def test_contribution_graph_parser_preserves_complete_real_weeks(self):
         def opener(request, timeout=30):
             return io.BytesIO(self._contributions_html().encode())
 
         graph = media_sync.fetch_contribution_graph("sambharia", opener=opener)
-        self.assertEqual(len(graph["days"]), 365)
-        self.assertEqual(graph["total"], sum(i % 5 for i in range(365)))
-        self.assertEqual(graph["days"][0]["count"], 0)
-        self.assertEqual(graph["days"][0]["label"], "No contributions on January 1st.")
+        days = graph["days"]
+        self.assertEqual(len(days), 371)
+        self.assertEqual(days[0]["date"], "2025-12-21")
+        self.assertEqual(days[-1]["date"], "2026-12-26")
+        self.assertEqual(
+            [day["date"] for day in days],
+            [(date(2025, 12, 21) + timedelta(days=i)).isoformat() for i in range(371)],
+        )
+        self.assertTrue(all(date.fromisoformat(day["date"]).weekday() == 6 for day in days[::7]))
+        self.assertEqual(graph["total"], sum(i % 7 for i in range(371) if i % 9))
+        self.assertNotIn("count", days[0])
+        self.assertNotIn("label", days[0])
+        self.assertNotIn("id", days[0])
         with tempfile.TemporaryDirectory() as tmp:
             self.assertTrue(media_sync.sync_shipping_graph({}, Path(tmp), NOW, opener=opener))
             saved = json.loads((Path(tmp) / "contributions.json").read_text())
-            self.assertEqual(len(saved["days"]), 365)
-            self.assertNotIn("id", saved["days"][0])
+            self.assertEqual(saved["days"], days)
+
+    def test_contribution_graph_normalizes_partial_boundary_week_without_fake_counts(self):
+        html = self._contributions_html(weeks=53, final_days=1)
+        graph = media_sync.fetch_contribution_graph(
+            "sambharia", opener=lambda request, timeout=30: io.BytesIO(html.encode())
+        )
+        days = graph["days"]
+        self.assertEqual(len(days), 371)
+        self.assertEqual(days[0]["date"], "2025-12-21")
+        self.assertEqual(days[-7]["date"], "2026-12-20")
+        self.assertEqual(days[-7]["count"], 0)
+        self.assertTrue(all(day["placeholder"] for day in days[-6:]))
+        self.assertTrue(all(day["count"] is None for day in days[-6:]))
+        self.assertEqual(graph["total"], sum(day["count"] for day in days[:-6] if day.get("count") is not None))
+
+    def test_contribution_graph_rejects_incomplete_weeks_and_duplicate_dates(self):
+        for html in (
+            self._contributions_html() + '<td class="ContributionCalendar-day" data-date="2026-12-28" id="extra" data-level="0">',
+            self._contributions_html().replace('data-date="2025-12-22"', 'data-date="2025-12-21"'),
+        ):
+            with self.subTest(html=html[-100:]):
+                with self.assertRaisesRegex(ValueError, "consecutive|unique"):
+                    media_sync.fetch_contribution_graph(
+                        "sambharia", opener=lambda request, timeout=30: io.BytesIO(html.encode())
+                    )
+
+
+GIT_TEST_ENV = {
+    "GIT_CONFIG_GLOBAL": os.devnull,
+    "GIT_CONFIG_NOSYSTEM": "1",
+    "GIT_AUTHOR_NAME": "Life Sync Test",
+    "GIT_AUTHOR_EMAIL": "life-sync-test@example.invalid",
+    "GIT_COMMITTER_NAME": "Life Sync Test",
+    "GIT_COMMITTER_EMAIL": "life-sync-test@example.invalid",
+}
+
+
+def run_git(cwd: Path, *args: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        ["git", "-C", str(cwd), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+
+
+def make_git_repo(root: Path) -> tuple[Path, Path]:
+    """Create a work repo with a local bare origin (no network)."""
+    work = root / "work"
+    origin = root / "origin.git"
+    subprocess.run(
+        ["git", "init", "--bare", "--initial-branch=main", str(origin)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    subprocess.run(
+        ["git", "init", "--initial-branch=main", str(work)],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    run_git(work, "config", "user.name", "Life Sync Test")
+    run_git(work, "config", "user.email", "life-sync-test@example.invalid")
+    files = {
+        "_data/life/reading.json": '{"title": "Old"}\n',
+        "assets/images/life/book-cover.jpg": "old-cover",
+        "README.md": "readme\n",
+        "docs/note.md": "note\n",
+        "scripts/life-sync/sync.py": "# code\n",
+    }
+    for rel, content in files.items():
+        path = work / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+    run_git(work, "add", "-A")
+    run_git(work, "commit", "-m", "initial")
+    run_git(work, "remote", "add", "origin", str(origin))
+    run_git(work, "push", "-u", "origin", "main")
+    return work, origin
+
+
+class AutoPublishSafetyTests(unittest.TestCase):
+    def setUp(self):
+        env = mock.patch.dict(os.environ, GIT_TEST_ENV)
+        env.start()
+        self.addCleanup(env.stop)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def test_auto_publish_commits_only_sync_owned_paths_and_leaves_dirty_work(self):
+        work, origin = make_git_repo(self.root)
+        # Unrelated local work in every state: modified, staged, untracked, non-sync data.
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        (work / "docs/note.md").write_text("local docs edit\n", encoding="utf-8")
+        (work / "scripts/life-sync/sync.py").write_text("# local code edit\n", encoding="utf-8")
+        (work / "notes.txt").write_text("private notes\n", encoding="utf-8")
+        (work / "_data/life/location.yml").write_text("visited: []\n", encoding="utf-8")
+        run_git(work, "add", "docs/note.md")
+        # Sync-owned outputs.
+        (work / "_data/life/reading.json").write_text('{"title": "New"}\n', encoding="utf-8")
+        (work / "assets/images/life/book-cover.jpg").write_bytes(b"new-cover")
+
+        changed = [
+            work / "_data/life/reading.json",
+            work / "assets/images/life/book-cover.jpg",
+        ]
+        self.assertTrue(sync.git_commit_and_push(work, changed))
+
+        committed = sorted(
+            run_git(work, "show", "--name-only", "--format=", "HEAD").stdout.split()
+        )
+        self.assertEqual(
+            committed,
+            ["_data/life/reading.json", "assets/images/life/book-cover.jpg"],
+        )
+        remote_committed = sorted(
+            run_git(origin, "show", "--name-only", "--format=", "main").stdout.split()
+        )
+        self.assertEqual(remote_committed, committed)
+        self.assertEqual(
+            run_git(origin, "show", "main:_data/life/reading.json").stdout.strip(),
+            '{"title": "New"}',
+        )
+
+        # Unrelated local work is untouched and still dirty in its original state.
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "local readme edit\n")
+        self.assertEqual(
+            (work / "scripts/life-sync/sync.py").read_text(encoding="utf-8"),
+            "# local code edit\n",
+        )
+        self.assertEqual((work / "notes.txt").read_text(encoding="utf-8"), "private notes\n")
+        self.assertEqual(
+            (work / "_data/life/location.yml").read_text(encoding="utf-8"),
+            "visited: []\n",
+        )
+        staged = run_git(work, "diff", "--cached", "--name-only").stdout.split()
+        self.assertEqual(staged, ["docs/note.md"])
+        self.assertEqual(
+            (work / "docs/note.md").read_text(encoding="utf-8"), "local docs edit\n"
+        )
+        status = run_git(work, "status", "--porcelain").stdout
+        self.assertIn(" M README.md", status)
+        self.assertIn("M  docs/note.md", status)
+        self.assertIn("?? notes.txt", status)
+        self.assertIn("?? _data/life/location.yml", status)
+
+    def test_auto_publish_is_noop_when_owned_files_are_unchanged(self):
+        work, origin = make_git_repo(self.root)
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        self.assertFalse(
+            sync.git_commit_and_push(work, [work / "_data/life/reading.json"])
+        )
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertEqual(
+            run_git(origin, "rev-parse", "main").stdout.strip(), before
+        )
+
+    def test_auto_publish_refuses_unsafe_paths_before_touching_git(self):
+        work, origin = make_git_repo(self.root)
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        outside = self.root / "outside.txt"
+        outside.write_text("outside the repo\n", encoding="utf-8")
+        (work / "_data/life/site.json").symlink_to(outside)
+        unsafe_paths = [
+            work / "README.md",
+            work / "scripts/life-sync/sync.py",
+            work / "docs/note.md",
+            work / "_data/life/location.yml",
+            work / "_data/life/nested/reading.json",
+            work / "assets/images/life/other.jpg",
+            work / "_data/life/../../../outside.txt",
+            work / "_data/life/site.json",
+            work / "_data/life/weather.json",
+            outside,
+        ]
+        for path in unsafe_paths:
+            with self.subTest(path=str(path)):
+                calls = []
+
+                def runner(*args, **kwargs):
+                    calls.append(args)
+                    raise AssertionError("git must not run for unsafe paths")
+
+                with self.assertRaises(sync.UnsafePathError):
+                    sync.git_commit_and_push(work, [path], runner=runner)
+                self.assertEqual(calls, [])
+                self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+                self.assertEqual(
+                    run_git(work, "diff", "--cached", "--name-only").stdout.strip(), ""
+                )
+                self.assertEqual(
+                    (work / "README.md").read_text(encoding="utf-8"),
+                    "local readme edit\n",
+                )
+
+    def test_sync_reading_reports_cover_asset_changes(self):
+        repo = self.root / "site"
+        data_dir = repo / "_data/life"
+        data_dir.mkdir(parents=True)
+        epub = self.root / "book.epub"
+        container = b'<?xml version="1.0"?><container><rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>'
+        opf = '<package><metadata><meta name="cover" content="cover-image" /></metadata><manifest><item id="cover-image" href="Images/cover.jpg" media-type="image/jpeg"/></manifest></package>'
+
+        def write_epub(cover: bytes) -> None:
+            with zipfile.ZipFile(epub, "w") as archive:
+                archive.writestr("META-INF/container.xml", container)
+                archive.writestr("OEBPS/content.opf", opf)
+                archive.writestr("OEBPS/Images/cover.jpg", cover)
+
+        write_epub(b"cover-one")
+        db = self.root / "BKLibrary-test.sqlite"
+        con = sqlite3.connect(db)
+        con.execute(
+            """CREATE TABLE ZBKLIBRARYASSET (
+                ZTITLE VARCHAR, ZAUTHOR VARCHAR, ZREADINGPROGRESS FLOAT,
+                ZLASTOPENDATE TIMESTAMP, ZDATEFINISHED TIMESTAMP,
+                ZISFINISHED INTEGER, ZPAGECOUNT INTEGER, ZPATH VARCHAR,
+                ZISHIDDEN INTEGER, ZISSAMPLE INTEGER)"""
+        )
+        opened = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
+        apple_ts = opened.timestamp() - sync.APPLE_EPOCH_OFFSET
+        con.execute(
+            "INSERT INTO ZBKLIBRARYASSET VALUES (?,?,?,?,?,?,?,?,?,?)",
+            ("Book", "Author", 0.42, apple_ts, 0, 0, 210, str(epub), 0, 0),
+        )
+        con.commit()
+        con.close()
+
+        cover_path = repo / "assets/images/life/book-cover.jpg"
+        self.assertEqual(
+            sync.sync_reading(data_dir, NOW, TZ, db_path=db, repo=repo),
+            [data_dir / "reading.json", cover_path],
+        )
+        self.assertEqual(cover_path.read_bytes(), b"cover-one")
+        self.assertEqual(
+            sync.sync_reading(data_dir, NOW, TZ, db_path=db, repo=repo), []
+        )
+
+        # Reading progress is unchanged, but a new cover must still be published.
+        write_epub(b"cover-two")
+        self.assertEqual(
+            sync.sync_reading(data_dir, NOW, TZ, db_path=db, repo=repo),
+            [cover_path],
+        )
+        self.assertEqual(cover_path.read_bytes(), b"cover-two")
+
+    def test_auto_publish_refuses_mixed_batch_without_staging_safe_paths(self):
+        work, origin = make_git_repo(self.root)
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        (work / "_data/life/reading.json").write_text('{"title": "New"}\n', encoding="utf-8")
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        with self.assertRaises(sync.UnsafePathError):
+            sync.git_commit_and_push(
+                work, [work / "_data/life/reading.json", work / "README.md"]
+            )
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertEqual(
+            run_git(work, "diff", "--cached", "--name-only").stdout.strip(), ""
+        )
+        self.assertEqual(
+            run_git(origin, "rev-parse", "main").stdout.strip(), before
+        )
+        self.assertEqual(
+            (work / "README.md").read_text(encoding="utf-8"), "local readme edit\n"
+        )
+
+    def test_main_auto_push_commits_reading_and_cover_only(self):
+        work, origin = make_git_repo(self.root)
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        (work / "notes.txt").write_text("private notes\n", encoding="utf-8")
+        config_dir = self.root / "cfg"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(
+            json.dumps({"auto_push": True, "timezone": "Asia/Kolkata"}),
+            encoding="utf-8",
+        )
+
+        def fake_reading(data_dir, now, tz, repo=None):
+            (data_dir / "reading.json").write_text(
+                '{"title": "New"}\n', encoding="utf-8"
+            )
+            cover = repo / "assets/images/life/book-cover.jpg"
+            cover.write_bytes(b"new-cover")
+            return [data_dir / "reading.json", cover]
+
+        argv = [
+            "--repo",
+            str(work),
+            "--config-dir",
+            str(config_dir),
+            "--skip-listening",
+            "--skip-shipping",
+            "--skip-hevy",
+            "--skip-site",
+            "--skip-x",
+            "--skip-weather",
+        ]
+        with mock.patch.object(sync, "sync_reading", side_effect=fake_reading):
+            rc = sync.main(argv)
+        self.assertEqual(rc, 0)
+        committed = sorted(
+            run_git(work, "show", "--name-only", "--format=", "HEAD").stdout.split()
+        )
+        self.assertEqual(
+            committed,
+            ["_data/life/reading.json", "assets/images/life/book-cover.jpg"],
+        )
+        remote_committed = sorted(
+            run_git(origin, "show", "--name-only", "--format=", "main").stdout.split()
+        )
+        self.assertEqual(remote_committed, committed)
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "local readme edit\n")
+        self.assertEqual((work / "notes.txt").read_text(encoding="utf-8"), "private notes\n")
+        status = run_git(work, "status", "--porcelain").stdout
+        self.assertIn(" M README.md", status)
+        self.assertIn("?? notes.txt", status)
+
+    def test_main_auto_push_includes_generated_weather_data(self):
+        work, origin = make_git_repo(self.root)
+        config_dir = self.root / "cfg"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(json.dumps({
+            "auto_push": True,
+            "timezone": "Asia/Kolkata",
+            "weather": {"city_label": "Private label", "latitude": 12.0, "longitude": 77.0},
+        }), encoding="utf-8")
+        weather_path = work / "_data/life/weather.json"
+
+        def fake_weather(config, data_dir, now, force=False):
+            (data_dir / "weather.json").write_text(
+                '{"sample": false, "temperature_c": 26, "condition": "Clear sky"}\n',
+                encoding="utf-8",
+            )
+            return True
+
+        argv = [
+            "--repo", str(work), "--config-dir", str(config_dir),
+            "--skip-reading", "--skip-listening", "--skip-shipping",
+            "--skip-hevy", "--skip-site", "--skip-x",
+        ]
+        with mock.patch.object(sync, "sync_weather", side_effect=fake_weather):
+            self.assertEqual(sync.main(argv), 0)
+
+        committed = run_git(work, "show", "--name-only", "--format=", "HEAD").stdout.split()
+        self.assertEqual(committed, ["_data/life/weather.json"])
+        self.assertTrue(weather_path.is_file())
+
+    def test_main_refuses_auto_push_when_sync_returns_unrelated_path(self):
+        work, origin = make_git_repo(self.root)
+        (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
+        before = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        config_dir = self.root / "cfg"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(
+            json.dumps({"auto_push": True, "timezone": "Asia/Kolkata"}),
+            encoding="utf-8",
+        )
+        argv = [
+            "--repo",
+            str(work),
+            "--config-dir",
+            str(config_dir),
+            "--skip-listening",
+            "--skip-shipping",
+            "--skip-hevy",
+            "--skip-site",
+            "--skip-x",
+            "--skip-weather",
+        ]
+        with mock.patch.object(
+            sync, "sync_reading", return_value=[work / "README.md"]
+        ):
+            rc = sync.main(argv)
+        self.assertEqual(rc, 1)
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), before)
+        self.assertEqual(run_git(origin, "rev-parse", "main").stdout.strip(), before)
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "local readme edit\n")
+        self.assertFalse((work / "_data/life/music.json").exists())
 
 
 class RepoIntegrationTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[2]
+
+    def test_installer_refuses_feature_branch_or_dirty_automation_checkout(self):
+        script = (self.ROOT / "scripts/life-sync/install.sh").read_text()
+        self.assertIn('branch --show-current)" != "main"', script)
+        self.assertIn("status --porcelain --untracked-files=normal", script)
+        result = subprocess.run(
+            ["bash", str(self.ROOT / "scripts/life-sync/install.sh"), "--no-push"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("dedicated clean checkout on the main branch", result.stderr)
 
     def test_workflow_handles_life_health_dispatch(self):
         text = (self.ROOT / ".github/workflows/jekyll.yml").read_text(encoding="utf-8")
@@ -1818,25 +2597,31 @@ class RepoIntegrationTests(unittest.TestCase):
             "repository_dispatch:",
             "types: [life-health]",
             "update_health.py",
-            "_data/life/steps.json",
+            "_data/life/fitness.json",
             "contents: write",
             "git push",
+            "active_energy_kcal",
+            "distance_km",
         ]:
             self.assertIn(needle, text)
+        self.assertNotIn("_data/life/steps.json", text)
 
     def test_life_page_has_cards_and_requested_removals(self):
         text = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
         for cls in [
-            "tile--steps",
+            "tile--fitness",
             "tile--music",
             "tile--lifting",
             "tile--reading",
             "tile--shipping",
             "tile--x",
             "tile--site",
-            "tile--places",
+            "tile--location",
         ]:
             self.assertIn(cls, text)
+        self.assertNotIn("tile--places", text)
+        self.assertNotIn("life.places", text)
+        self.assertNotIn("tile--steps", text)
         for removed in [
             "life-kicker",
             "life-lede",
@@ -1847,10 +2632,203 @@ class RepoIntegrationTests(unittest.TestCase):
         ]:
             self.assertNotIn(removed, text)
 
+    def test_weather_tile_and_sample_contract_are_private_and_accessible(self):
+        path = self.ROOT / "_data/life/weather.json"
+        self.assertTrue(path.is_file(), "Weather sample snapshot is missing")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload["sample"]:
+            self.assertIsNone(payload["temperature_c"])
+            self.assertIsNone(payload["condition"])
+            self.assertIsNone(payload["observed_at"])
+        else:
+            self.assertIsInstance(payload["temperature_c"], int)
+            self.assertTrue(payload["condition"])
+            self.assertTrue(payload["observed_at"])
+        self.assertIn("updated_at", payload)
+        self.assertNotIn("city", payload)
+        for key in payload:
+            self.assertNotRegex(key.lower(), r"lat|lon|coord|location|secret|token|key")
+
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--weather[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "Weather tile is missing")
+        tile = match.group(0)
+        for needle in [
+            "Weather",
+            "life.location.display",
+            "life.weather.sample",
+            "Not connected",
+            "life.weather.temperature_c",
+            "life.weather.condition",
+            "life.weather.updated_at",
+            'role="img"',
+            "aria-label=",
+            "Open-Meteo",
+        ]:
+            self.assertIn(needle, tile)
+        self.assertLess(tile.index("{% if life.weather.sample %}"), tile.index("{% else %}"))
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = re.search(r"\.tile--weather,\s*\.tile--uses,\s*\.tile--socials,\s*\.tile--blog\s*\{([^}]*)\}", scss)
+        self.assertIsNotNone(desktop)
+        self.assertRegex(desktop.group(1), r"grid-column:\s*span 4")
+        tablet = scss.split("@media (max-width: 1020px)", 1)[1].split(
+            "@media (max-width: 680px)", 1
+        )[0]
+        self.assertRegex(tablet, r"\.tile--weather[\s\S]*?grid-column:\s*span 2")
+        for banned in ["life.weather.city", "latitude", "longitude", "geolocation"]:
+            self.assertNotIn(banned, tile.lower())
+
+    def test_location_data_contract_is_city_level(self):
+        path = self.ROOT / "_data/life/location.yml"
+        self.assertTrue(path.is_file(), "_data/life/location.yml")
+        text = path.read_text(encoding="utf-8")
+        for needle in [
+            'city: "Bengaluru"',
+            'country: "India"',
+            'display: "Bengaluru, India"',
+            'map: "/assets/images/life/location-map.svg"',
+            "attribution:",
+            "visited:",
+        ]:
+            self.assertIn(needle, text)
+        for country in ("India", "Japan", "Thailand", "UAE"):
+            self.assertIn(country, text)
+        lowered = text.lower()
+        for banned in (
+            "hsr",
+            "layout",
+            "latitude",
+            "longitude",
+            "lat:",
+            "lon:",
+            "gps",
+            "coordinates",
+        ):
+            self.assertNotIn(banned, lowered)
+
+    def test_location_tile_shows_city_map_and_visited_countries(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--location".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "Location tile missing from /life")
+        tile = match.group(0)
+        for needle in [
+            "Location",
+            "{{ life.location.display",
+            "{{ life.location.map",
+            "{{ life.location.map_alt",
+            "{{ life.location.attribution",
+            "{{ life.location.attribution_url",
+            "life.location.visited",
+            'alt="',
+            "Visited",
+        ]:
+            self.assertIn(needle, tile)
+        for banned in ["life.places", "life-map.svg", "Places", "geo"]:
+            self.assertNotIn(banned, tile)
+
+    def test_location_map_asset_is_local_static_and_privacy_safe(self):
+        asset = self.ROOT / "assets/images/life/location-map.svg"
+        self.assertTrue(asset.is_file(), "local city-level map SVG missing")
+        svg = asset.read_text(encoding="utf-8")
+        self.assertIn("<svg", svg)
+        self.assertIn('role="img"', svg)
+        self.assertIn("<title", svg)
+        self.assertIn("viewBox=", svg)
+        without_ns = svg.replace('xmlns="http://www.w3.org/2000/svg"', "")
+        self.assertNotIn("http", without_ns.lower())
+        lowered = svg.lower()
+        for banned in [
+            "<script",
+            "<image",
+            "<foreignobject",
+            "data:image",
+            "hsr",
+            "latitude",
+            "longitude",
+            "geolocation",
+            "google.com/maps",
+            "maps.googleapis",
+            "mapbox",
+            "staticmap",
+            "tile.openstreetmap",
+        ]:
+            self.assertNotIn(banned, lowered)
+
+    def test_places_tile_world_map_and_neighbourhood_detail_are_gone(self):
+        root = self.ROOT
+        self.assertFalse((root / "_data/life/places.yml").exists())
+        self.assertFalse((root / "_includes/life-map.svg").exists())
+        self.assertFalse((root / "scripts/build_places_map.py").exists())
+        self.assertFalse((root / "assets/images/life/life-map.svg").exists())
+        scss = (root / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertNotIn("tile--places", scss)
+        self.assertNotIn(".life-map", scss)
+        self.assertIn(".tile--location", scss)
+
+        public_texts = [
+            root / "_pages/life.md",
+            root / "_data/life/location.yml",
+            root / "assets/images/life/location-map.svg",
+        ]
+        for path in public_texts:
+            lowered = path.read_text(encoding="utf-8").lower()
+            for banned in [
+                "hsr",
+                "hsr layout",
+                "navigator.geolocation",
+                "getcurrentposition",
+                "google.com/maps",
+                "maps.googleapis",
+                "staticmap",
+                "mapbox",
+                "tile.openstreetmap",
+                "openstreetmap.org/export",
+            ]:
+                self.assertNotIn(banned, lowered, f"{banned} found in {path}")
+
+    def test_fitness_tile_has_three_accessible_rings_goals_and_week(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        article = re.search(
+            r'<article class="tile tile--fitness.*?</article>', page, re.DOTALL
+        ).group(0)
+        for needle in [
+            'role="img"',
+            "aria-label=",
+            "fitness-ring--steps",
+            "fitness-ring--active-energy",
+            "fitness-ring--distance",
+            "life.fitness.goals.steps",
+            "life.fitness.goals.active_energy_kcal",
+            "life.fitness.goals.distance_km",
+            "life.fitness.today",
+            "life.fitness.today_active_energy_kcal",
+            "life.fitness.today_distance_km",
+            "life.fitness.active_energy_history",
+            "life.fitness.distance_history",
+            'data-format="number"',
+            "Steps",
+            "Active Energy",
+            "Distance",
+            "streak_days",
+            "week",
+            "Not connected",
+            "{% if day.value == nil %}",
+            "Steps unavailable",
+            "day.value | default: 0 | times: 100.0",
+        ]:
+            self.assertIn(needle, article)
+        self.assertIn("Walking/Running Distance", article)
+        self.assertIn("tile--fitness", (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8"))
+        self.assertIn("fitness-ring", (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8"))
+
     def test_public_data_files_are_aggregated_and_not_samples_only(self):
         data_dir = self.ROOT / "_data/life"
         for name in [
-            "steps.json",
+            "fitness.json",
             "music.json",
             "lifting.json",
             "reading.json",
@@ -1869,29 +2847,155 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertEqual(sum(d["views"] for d in x["daily"]), x["impressions"])
         self.assertEqual(len(site["daily"]), 0 if site["sample"] else 28)
         self.assertEqual(sum(d["views"] for d in site["daily"]), site["pageviews"])
-        for name in ("steps", "site"):
+        for name in ("fitness", "site"):
             payload = json.loads((data_dir / (name + ".json")).read_text())
             if payload["sample"]:
                 self.assertFalse(payload["daily"] if name == "site" else payload["week"])
-                self.assertEqual(payload["pageviews"] if name == "site" else payload["today"], 0)
+                self.assertEqual(payload["pageviews"] if name == "site" else payload.get("today", 0), 0)
+
+    def test_fitness_snapshot_is_real_rounded_three_metric_history(self):
+        data_dir = self.ROOT / "_data/life"
+        self.assertFalse((data_dir / "steps.json").exists())
+        path = data_dir / "fitness.json"
+        text = path.read_text(encoding="utf-8")
+        payload = json.loads(text)
+        self.assertFalse(payload["sample"])
+        self.assertEqual(payload["goals"], {
+            "steps": 10000,
+            "active_energy_kcal": 500,
+            "distance_km": 8.0,
+        })
+        for key in ["history", "active_energy_history", "distance_history"]:
+            history = payload[key]
+            self.assertGreater(len(history), 0, key)
+            self.assertLessEqual(len(history), 60, key)
+            for day, value in history.items():
+                self.assertRegex(day, r"^\d{4}-\d{2}-\d{2}$")
+                self.assertIsInstance(value, (int, float))
+        self.assertTrue(all(v % 100 == 0 for v in payload["history"].values()))
+        self.assertTrue(all(v % 10 == 0 for v in payload["active_energy_history"].values()))
+        self.assertTrue(all(
+            round(v * 10, 6) == int(round(v * 10))
+            for v in payload["distance_history"].values()
+        ))
+        self.assertEqual(len(payload["week"]), 7)
+        latest = max(payload["history"])
+        self.assertEqual(payload["today"], payload["history"][latest])
+        self.assertEqual(payload["today_date"], latest)
+        if latest in payload["active_energy_history"]:
+            self.assertEqual(
+                payload["today_active_energy_kcal"],
+                payload["active_energy_history"][latest],
+            )
+        for leaked in ["sourceName", "sourceVersion", "device", "HKQuantity", "export.zip", "Downloads"]:
+            self.assertNotIn(leaked, text)
 
     def test_sample_metrics_cannot_render_as_real_data(self):
         page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
-        for card in ("steps", "site"):
+        for card in ("fitness", "music", "lifting", "reading", "shipping", "x", "site", "weather"):
+            data_key = "contributions" if card == "shipping" else card
             article = re.search(
                 r'<article class="tile tile--' + card + r'.*?</article>',
                 page,
                 re.DOTALL,
             ).group(0)
-            self.assertIn("life." + card + ".sample", article)
+            self.assertIn("life." + data_key + ".sample", article)
             self.assertIn("Not connected", article)
-            self.assertIn("{% if life." + card + ".sample %}", article)
+            self.assertIn("{% if life." + data_key + ".sample %}", article)
             self.assertIn("{% else %}", article)
-            real_branch = article.split("{% else %}", 1)[1].split("{% endif %}", 1)[0]
+            body_guard = article.rfind("    {% if life." + data_key + ".sample %}")
+            self.assertGreaterEqual(body_guard, 0)
+            real_branch = article[body_guard:].split("{% else %}", 1)[1].split("{% endif %}", 1)[0]
             self.assertNotIn("Not connected", real_branch)
-            self.assertIn("life." + card, real_branch)
+            if card == "shipping":
+                self.assertIn("contribution-graph", real_branch)
+            else:
+                self.assertIn("life." + data_key, real_branch)
 
-    def test_new_dashboard_interactions_and_public_sources(self):
+    def test_missing_sources_write_unconnected_snapshots_not_last_good_overwrites(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            data_dir = root / "data"
+            data_dir.mkdir()
+            for filename, source in (
+                ("music.json", "public_profile"),
+                ("lifting.json", "hevy"),
+                ("x.json", "x_analytics"),
+                ("contributions.json", "github_public"),
+            ):
+                with self.subTest(source=source):
+                    if source == "public_profile":
+                        changed = media_sync.sync_public_listening({}, data_dir, NOW)
+                    elif source == "hevy":
+                        changed = sync.sync_hevy(root / "missing-token", data_dir, NOW, TZ)
+                    elif source == "x_analytics":
+                        changed = analytics_sync.sync_x(root / "missing-x", data_dir, NOW, TZ)
+                    else:
+                        changed = media_sync.sync_shipping_graph(
+                            {}, data_dir, NOW, opener=lambda request, timeout=30: (_ for _ in ()).throw(urllib.error.URLError("offline"))
+                        )
+                    self.assertTrue(changed)
+                    payload = json.loads((data_dir / filename).read_text())
+                    self.assertTrue(payload["sample"])
+                    if filename == "music.json":
+                        self.assertEqual(payload["recent"], [])
+                        self.assertEqual(payload["title"], "")
+                    elif filename == "lifting.json":
+                        self.assertEqual(payload["volume_week_kg"], 0)
+                        self.assertEqual(payload["week"], [])
+                    elif filename == "x.json":
+                        self.assertEqual(payload["impressions"], 0)
+                        self.assertEqual(payload["daily"], [])
+                    else:
+                        self.assertEqual(payload["total"], 0)
+                        self.assertEqual(payload["days"], [])
+
+            (data_dir / "music.json").write_text('{"sample":false,"title":"Last good"}\n')
+            self.assertFalse(media_sync.sync_public_listening({}, data_dir, NOW))
+            self.assertEqual(json.loads((data_dir / "music.json").read_text())["title"], "Last good")
+
+            for filename, missing in (
+                ("lifting.json", root / "missing-hevy"),
+                ("x.json", root / "missing-x"),
+                ("site.json", root / "empty-config"),
+                ("reading.json", root / "missing-books.sqlite"),
+            ):
+                path = data_dir / filename
+                path.write_text('{"sample":false,"last_good":true}\n')
+                if filename == "lifting.json":
+                    changed = sync.sync_hevy(missing, data_dir, NOW, TZ)
+                elif filename == "x.json":
+                    changed = analytics_sync.sync_x(missing, data_dir, NOW, TZ)
+                elif filename == "site.json":
+                    changed = analytics_sync.sync_analytics({}, missing, data_dir, NOW, TZ)
+                else:
+                    changed = sync.sync_reading(data_dir, NOW, TZ, db_path=missing)
+                self.assertFalse(changed, filename)
+                self.assertEqual(json.loads(path.read_text()), {"sample": False, "last_good": True})
+
+            (data_dir / "weather.json").write_text('{"sample":false,"temperature_c":24}\n')
+            self.assertFalse(sync.sync_weather({}, data_dir, NOW))
+            self.assertEqual(json.loads((data_dir / "weather.json").read_text())["temperature_c"], 24)
+
+    def test_lifting_bars_include_real_dates_and_keyboard_accessibility(self):
+        page = (self.ROOT / "_pages/life.md").read_text()
+        article = re.search(r'<article class="tile tile--lifting.*?</article>', page, re.DOTALL).group(0)
+        self.assertIn("day.date", article)
+        self.assertIn('tabindex="0"', article)
+        self.assertIn('role="img" aria-label="{{ day.date }}: {{ day.value }} kg lifted"', article)
+        for source in ("x", "site"):
+            chart = re.search(r'<article class="tile tile--' + source + r'.*?</article>', page, re.DOTALL).group(0)
+            self.assertIn('class="spark-bar', chart)
+            self.assertIn('tabindex="0"', chart)
+            self.assertIn('role="img" aria-label="{{ day.date }}:', chart)
+        js = (self.ROOT / "assets/js/life.js").read_text()
+        self.assertIn('addEventListener("focusin"', js)
+        self.assertIn('matches("[data-tooltip]")', js)
+        self.assertIn('document.createElement(day.placeholder ? "span" : "button")', js)
+        scss = (self.ROOT / "_sass/_life.scss").read_text()
+        self.assertIn('[tabindex="0"]:focus-visible', scss)
+        self.assertIn(".bar-track:focus-within", scss)
+
         page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
         for needle in [
             "contribution-graph",
@@ -1904,7 +3008,14 @@ class RepoIntegrationTests(unittest.TestCase):
         ]:
             self.assertIn(needle, page)
         js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8")
-        for needle in ["renderContributions", "itunes.apple.com/search", "stopPreview", "life-tooltip"]:
+        for needle in [
+            "renderContributions",
+            "itunes.apple.com/search",
+            "stopPreview",
+            "life-tooltip",
+            'document.createElement(day.placeholder ? "span" : "button")',
+            "Contribution count unavailable for ",
+        ]:
             self.assertIn(needle, js)
         music = json.loads((self.ROOT / "_data/life/music.json").read_text())
         reading = json.loads((self.ROOT / "_data/life/reading.json").read_text())
@@ -1916,8 +3027,101 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertFalse(reading["sample"])
         self.assertTrue(reading["cover_url"].startswith("/assets/images/life/"))
         self.assertFalse(graph["sample"])
-        self.assertGreaterEqual(len(graph["days"]), 365)
+        self.assertEqual(len(graph["days"]), 371)
+        self.assertEqual(len(graph["days"]) % 7, 0)
+        dates = [date.fromisoformat(day["date"]) for day in graph["days"]]
+        self.assertEqual(dates, [dates[0] + timedelta(days=i) for i in range(371)])
+        self.assertEqual(dates[0].weekday(), 6)
+        self.assertTrue(all(current.weekday() == 6 for current in dates[::7]))
+        self.assertEqual(graph["total"], sum(day["count"] for day in graph["days"] if day["count"] is not None))
+        self.assertTrue(all(not day.get("placeholder") for day in graph["days"][:-6]))
         self.assertTrue((self.ROOT / reading["cover_url"].lstrip("/")).is_file())
+
+    def test_theme_bootstrap_defaults_to_dark_before_styles(self):
+        head = (self.ROOT / "_includes/head.html").read_text(encoding="utf-8")
+        bootstrap_start = head.find('localStorage.getItem("life-theme")')
+        self.assertGreater(bootstrap_start, -1)
+        self.assertLess(bootstrap_start, head.find("styles.css"))
+        script = head[bootstrap_start : head.find("</script>", bootstrap_start)]
+        self.assertIn('setAttribute("data-theme"', script)
+        self.assertIn('"dark"', script)
+        self.assertNotIn("prefers-color-scheme", script)
+
+    def test_theme_toggle_lives_in_accessible_tile(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        head_block = page[
+            page.find('<div class="life-head"') : page.find('<div class="bento"')
+        ]
+        self.assertNotIn("theme-toggle", head_block)
+
+        match = re.search(
+            r'<article class="tile tile--theme[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match)
+        tile = match.group(0)
+        for needle in [
+            'role="switch"',
+            "aria-checked=",
+            'id="theme-toggle"',
+            "theme-state",
+            "Theme",
+        ]:
+            self.assertIn(needle, tile)
+
+        js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8")
+        for needle in [
+            'localStorage.getItem("life-theme")',
+            'localStorage.setItem("life-theme"',
+            'setAttribute("data-theme"',
+        ]:
+            self.assertIn(needle, js)
+
+    def test_life_uses_starfield_glass_design_with_light_theme(self):
+        layout = (self.ROOT / "_layouts/life.html").read_text(encoding="utf-8")
+        self.assertIn("life-starfield", layout)
+        self.assertIn('aria-hidden="true"', layout)
+
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertIn("star-layer", scss)
+        self.assertIn("star-nebula", scss)
+        self.assertIn("backdrop-filter", scss)
+        self.assertIn(':root[data-theme="light"]', scss)
+        self.assertIn(':root[data-theme="dark"]', scss)
+
+        root = re.search(r"(?m)^:root \{(.*?)^\}", scss, re.DOTALL).group(1)
+        self.assertIn("color-scheme: dark", root)
+        light = re.search(
+            r'(?m)^:root\[data-theme="light"\] \{(.*?)^\}', scss, re.DOTALL
+        ).group(1)
+        self.assertIn("color-scheme: light", light)
+
+    def test_listening_copy_is_songs_on_repeat_only(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8").lower()
+        for banned in ["last played", "recently played", "now playing"]:
+            self.assertNotIn(banned, page)
+        self.assertIn("songs on repeat", page)
+        self.assertIn("30-sec preview", page)
+        for retained in [
+            "music-play",
+            "album-cover",
+            "life.music.artist_url",
+            "life.music.album_url",
+        ]:
+            self.assertIn(retained, page)
+
+        js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8").lower()
+        for banned in ["last played", "recently played", "now playing"]:
+            self.assertNotIn(banned, js)
+
+    def test_life_grid_is_responsive_and_ready_for_more_tiles(self):
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        bento = re.search(r"\.bento \{(.*?)\}", scss, re.DOTALL).group(1)
+        self.assertIn("repeat(12", bento)
+        self.assertIn("overflow-x", scss)
+
+        mobile = scss.split("@media (max-width: 680px)", 1)[1]
+        self.assertIn("grid-template-columns: 1fr", mobile)
+        self.assertIn("grid-column: 1 / -1", mobile)
 
     def test_setup_assets_exist(self):
         root = self.ROOT
@@ -1934,7 +3138,7 @@ class RepoIntegrationTests(unittest.TestCase):
         ]:
             self.assertTrue((root / rel).is_file(), rel)
         reqs = (root / "scripts/life-sync/requirements.txt").read_text(encoding="utf-8")
-        self.assertIn("ytmusicapi", reqs)
+        self.assertNotIn("ytmusicapi", reqs)
         self.assertIn("google-auth", reqs)
         gitignore = (root / ".gitignore").read_text(encoding="utf-8")
         self.assertIn("__pycache__/", gitignore)
@@ -1942,6 +3146,341 @@ class RepoIntegrationTests(unittest.TestCase):
         setup = (root / "docs/LIFE_SETUP.md").read_text(encoding="utf-8")
         for needle in ["save_headers.py x", "save_headers.py ga4", "repository_dispatch", "life-health", "Bike"]:
             self.assertIn(needle, setup)
+
+    def test_quotes_page_data_and_nav_link_are_removed(self):
+        root = self.ROOT
+        self.assertFalse((root / "_pages/quotes.md").exists())
+        self.assertFalse((root / "_data/quotes.yml").exists())
+        nav = (root / "_includes/nav.html").read_text(encoding="utf-8")
+        self.assertRegex(nav, r'href="\{\{\s*site\.baseurl\s*\}\}/life"')
+        self.assertNotIn("/quotes", nav)
+        self.assertNotIn("quotes", nav.lower())
+        for folder in ("_pages", "_includes", "_layouts", "_data"):
+            for path in (root / folder).rglob("*"):
+                if not path.is_file():
+                    continue
+                content = path.read_text(encoding="utf-8", errors="ignore").lower()
+                self.assertNotIn("/quotes", content, str(path))
+                self.assertNotIn("site.data.quotes", content, str(path))
+
+    def test_mobile_navigation_wraps_and_keeps_life_reachable(self):
+        nav = (self.ROOT / "_includes/nav.html").read_text(encoding="utf-8")
+        self.assertRegex(nav, r">life</a>")
+        style = (self.ROOT / "_sass/_style.scss").read_text(encoding="utf-8")
+        nav_block = style[style.index("nav {"):style.index("#notes-entry-container")]
+        self.assertRegex(nav_block, r"\.nav-links\s*\{[^}]*flex-wrap:\s*wrap")
+        mobile = nav_block[nav_block.index("@media (max-width: 640px)"):]
+        self.assertIn("flex-direction: column", mobile)
+        mobile_links = re.search(r"\.nav-links\s*\{([^}]*)\}", mobile)
+        self.assertIsNotNone(mobile_links)
+        self.assertNotIn("nowrap", mobile_links.group(1))
+        self.assertRegex(mobile_links.group(1), r"gap:\s*0\.[0-9]+em")
+        life = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        life_mobile = life[life.index("@media (max-width: 680px)"):]
+        self.assertRegex(life_mobile, r"\.nav-links\s*\{[^}]*gap:\s*0\.[0-9]+em")
+
+    def test_what_i_use_tile_lists_hardware_only(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--uses[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "life page is missing the What I use tile")
+        tile = match.group(0)
+        self.assertIn("What I use", tile)
+        self.assertIn("life.uses", tile)
+        self.assertNotIn("software", tile.lower())
+
+        data = (self.ROOT / "_data/life/uses.yml").read_text(encoding="utf-8")
+        devices = re.findall(r"^\s*- name:\s*\"?([^\n\"]+)\"?\s*$", data, re.MULTILINE)
+        self.assertEqual(devices, ["MacBook Air M1", "AirPods Pro 3", "iPhone 13"])
+        self.assertNotIn("software", data.lower())
+
+    def test_socials_tile_reuses_existing_site_links(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--socials[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "life page is missing the Socials tile")
+        tile = match.group(0)
+        self.assertIn("Socials", tile)
+        self.assertIn("life.socials", tile)
+        self.assertIn('rel="noopener"', tile)
+        self.assertIn("aria-label", tile)
+
+        data = (self.ROOT / "_data/life/socials.yml").read_text(encoding="utf-8")
+        existing_links = (self.ROOT / "_includes/footer.html").read_text(
+            encoding="utf-8"
+        ) + (self.ROOT / "_pages/index.md").read_text(encoding="utf-8")
+        for url in [
+            "https://x.com/sambharia",
+            "https://github.com/sambharia",
+            "https://www.linkedin.com/in/sambharia",
+            "mailto:sam.siddharth10@gmail.com",
+        ]:
+            self.assertIn(url, data)
+            self.assertIn(url, existing_links, f"{url} is not an existing site link")
+        for handle in ["@sambharia", "in/sambharia", "Email"]:
+            self.assertIn(handle, data)
+
+    def test_blog_tile_derives_latest_writing_at_build_time(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--blog[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "life page is missing the Blog tile")
+        tile = match.group(0)
+        for needle in [
+            "site.notes",
+            'sort: "last_modified_at_timestamp"',
+            "note.title",
+            "note.url",
+            "last_modified_at",
+            'href="{{ site.baseurl }}/writing"',
+        ]:
+            self.assertIn(needle, tile)
+        # Sensible empty state when no writing exists yet.
+        self.assertIn("{% else %}", tile)
+        self.assertIn("No writing", tile)
+        # Derived from the local collection only: no feed, CMS, or remote fetch.
+        lowered = tile.lower()
+        for banned in ["rss", "feed.xml", "http://", "https://", "site.data.blog"]:
+            self.assertNotIn(banned, lowered)
+        self.assertTrue(list((self.ROOT / "_notes").glob("*.md")))
+
+    def test_content_tiles_fit_the_bento_grid(self):
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = re.search(
+            r"\.tile--uses,\s*\.tile--socials,\s*\.tile--blog\s*\{([^}]*)\}", scss
+        )
+        self.assertIsNotNone(desktop, "new tiles have no desktop grid spans")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*span 4")
+
+        tablet = scss.split("@media (max-width: 1020px)", 1)[1].split(
+            "@media (max-width: 680px)", 1
+        )[0]
+        self.assertRegex(tablet, r"\.tile--uses[\s\S]*?grid-column:\s*span 2")
+
+        for cls in (".uses-list", ".social-list", ".blog-title"):
+            self.assertIn(cls, scss)
+
+    @staticmethod
+    def parse_photos_data(text):
+        items = []
+        current = None
+        for line in text.splitlines():
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#"):
+                continue
+            if stripped.startswith("- "):
+                current = {}
+                items.append(current)
+                stripped = stripped[2:]
+            if current is not None and ":" in stripped:
+                key, value = stripped.split(":", 1)
+                value = value.strip()
+                if value.startswith('"') and value.endswith('"'):
+                    value = json.loads(value)
+                current[key.strip()] = value
+        return items
+
+    @staticmethod
+    def jpeg_markers(data):
+        assert data[:2] == b"\xff\xd8", "not a JPEG"
+        markers = []
+        i = 2
+        while i + 3 < len(data) and data[i] == 0xFF:
+            while i < len(data) and data[i] == 0xFF:
+                i += 1
+            marker = data[i]
+            i += 1
+            if marker in (0xD9, 0xDA):
+                break
+            length = int.from_bytes(data[i : i + 2], "big")
+            markers.append(marker)
+            i += length
+        return markers
+
+    def test_photos_data_and_assets_are_local_compressed_and_metadata_stripped(self):
+        photos_path = self.ROOT / "_data/photos.yml"
+        photos = self.parse_photos_data(photos_path.read_text(encoding="utf-8"))
+        self.assertGreaterEqual(len(photos), 4)
+        self.assertLessEqual(len(photos), 6)
+
+        raw = photos_path.read_text(encoding="utf-8").lower()
+        for banned in ["http://", "https://", "twimg", "pbs.twimg", "x.com", "t.co"]:
+            self.assertNotIn(banned, raw)
+
+        seen = set()
+        featured = []
+        for photo in photos:
+            for field in ("src", "alt", "caption"):
+                self.assertTrue(photo.get(field), f"missing {field}: {photo}")
+            src = photo["src"]
+            self.assertTrue(src.startswith("/assets/images/photos/"), src)
+            self.assertTrue(src.lower().endswith(".jpg"), src)
+            self.assertNotIn(src, seen)
+            seen.add(src)
+            if photo.get("featured") == "true":
+                featured.append(photo)
+
+            asset = self.ROOT / src.lstrip("/")
+            self.assertTrue(asset.is_file(), src)
+            data = asset.read_bytes()
+            self.assertLess(len(data), 500_000, f"{src} is not compressed")
+            self.assertTrue(data.endswith(b"\xff\xd9"), f"incomplete JPEG: {src}")
+            markers = self.jpeg_markers(data)
+            for marker in markers:
+                self.assertNotEqual(marker, 0xFE, f"comment segment in {src}")
+                if 0xE1 <= marker <= 0xEF:
+                    self.fail(f"metadata segment APP{marker - 0xE0} in {src}")
+            lowered = data.lower()
+            for banned in [b"exif", b"http://ns.adobe.com/xap", b"gps", b"icc_profile", b"photoshop"]:
+                self.assertNotIn(banned, lowered, f"metadata in {src}")
+            self.assertEqual(photo["alt"].strip(), photo["alt"])
+            self.assertLessEqual(len(photo["alt"]), 160)
+        self.assertEqual(len(featured), 1)
+        asset_dir = self.ROOT / "assets/images/photos"
+        self.assertEqual(
+            {path.name for path in asset_dir.iterdir() if path.is_file()},
+            {Path(src).name for src in seen},
+            "Photo asset directory must contain only curated, optimized gallery images",
+        )
+
+        gallery = (self.ROOT / "_pages/photos.md").read_text(encoding="utf-8")
+        self.assertRegex(gallery, r"(?m)^permalink: /photos/$")
+        self.assertIn("site.data.photos", gallery)
+        self.assertIn("photo.src", gallery)
+        self.assertIn("photo.alt", gallery)
+        self.assertIn("photo.caption", gallery)
+        self.assertNotIn("http://", gallery.lower())
+        self.assertNotIn("https://", gallery.lower())
+
+    def test_life_photos_tile_shows_featured_local_photo_and_links_to_gallery(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--photos[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match)
+        tile = match.group(0)
+        for needle in [
+            "site.data.photos",
+            "featured_photo.src",
+            "featured_photo.alt",
+            'href="{{ \'/photos/\' | relative_url }}"',
+            "<img",
+        ]:
+            self.assertIn(needle, tile)
+        for banned in ["http://", "https://", "twimg"]:
+            self.assertNotIn(banned, tile.lower())
+
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertIn(".tile--photos", scss)
+
+class DomainDocumentationTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def read_doc(self, relative_path):
+        return (self.ROOT / relative_path).read_text(encoding="utf-8")
+
+    def test_glossary_covers_the_final_fourteen_tile_contracts(self):
+        glossary = self.read_doc("GLOSSARY.md")
+        self.assertIn("Current set (14)", glossary)
+        for tile in (
+            "Fitness",
+            "Listening",
+            "Lifting",
+            "Reading",
+            "Shipping",
+            "X",
+            "Site",
+            "Location",
+            "What I use",
+            "Weather",
+            "Photos",
+            "Socials",
+            "Blog",
+            "Theme toggle",
+        ):
+            self.assertIn(tile, glossary)
+        normalized = " ".join(glossary.split())
+        for contract in (
+            "**Hybrid publishing**",
+            "**Fitness rings**",
+            "nearest 100",
+            "nearest 10 kcal",
+            "nearest 0.1 km",
+            "public-only",
+            "Songs on repeat",
+            "life-theme",
+            "MacBook Air M1",
+            "AirPods Pro 3",
+            "iPhone 13",
+            "last_modified_at_timestamp",
+        ):
+            self.assertIn(contract, normalized)
+
+    def test_adrs_explicitly_resolve_superseded_operating_contracts(self):
+        sources = self.read_doc("docs/adr/0003-life-data-sources.md")
+        self.assertIn("final 14-tile", sources)
+        self.assertIn("supersedes", sources)
+        for tile in (
+            "What I use",
+            "Socials",
+            "Blog",
+            "Theme toggle",
+        ):
+            self.assertIn(tile, sources)
+
+        sync_adr = self.read_doc("docs/adr/0002-local-first-data-sync.md")
+        for contract in (
+            "**Updated:** 2026-12-20",
+            "hybrid",
+            "SYNC_OWNED_DATA_FILES",
+            "_data/life/fitness.json",
+            "dedicated clean checkout of `main`",
+            "Pull requests",
+        ):
+            self.assertIn(contract, sync_adr)
+
+        media_adr = self.read_doc("docs/adr/0006-public-media-and-contributions.md")
+        self.assertRegex(media_adr, r"supersed(?:es|ed)")
+        self.assertIn("not an approved fallback", media_adr)
+        self.assertNotIn("Keep the old private-history importer as optional fallback code", media_adr)
+
+        analytics_adr = " ".join(
+            self.read_doc("docs/adr/0005-analytics-and-bike.md").split()
+        )
+        self.assertIn("superseded by ADR 0003", analytics_adr)
+        self.assertNotIn("Card count grows from six to eight;", analytics_adr)
+
+    def test_setup_runbook_preserves_phone_privacy_and_publish_ownership(self):
+        setup = self.read_doc("docs/LIFE_SETUP.md")
+        for instruction in (
+            "`shortcuts sign` is broken on this Mac",
+            "manually on the iPhone",
+            "Steps total",
+            "Energy total",
+            "Distance total",
+            "active_energy_kcal",
+            "distance_km",
+            "--import-health-export",
+            "--goal-active-energy-kcal",
+            "--goal-distance-km",
+            "Open-Meteo",
+            "city centre",
+            "Photos (manual, user-approved public posts)",
+            "metadata-stripped",
+            "SYNC_OWNED_DATA_FILES",
+            "assets/images/life/book-cover",
+            "dedicated clean checkout of `main`",
+            "bundle exec jekyll build",
+            "git status --short",
+        ):
+            self.assertIn(instruction, setup)
+        self.assertNotIn("commits only changed `_data/life/*.json`", setup)
+        self.assertNotIn("private-history importer remains", setup)
+
+
 
 
 if __name__ == "__main__":

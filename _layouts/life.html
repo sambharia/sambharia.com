@@ -2,6 +2,11 @@
 <html lang="en">
   {% include head.html %}
   <body class="life-body">
+    <div class="life-starfield" aria-hidden="true">
+      <span class="star-nebula"></span>
+      <span class="star-layer star-layer--far"></span>
+      <span class="star-layer star-layer--near"></span>
+    </div>
     <div class="life-shell">
       <nav>{% include nav.html %}</nav>
       <main class="life-main">{{ content }}</main>

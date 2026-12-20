@@ -1,0 +1,16 @@
+# Location tile (manual, city-level only). Never add a street or
+# neighbourhood, exact position, device location, or remote map URL here.
+# The static city-level SVG lives in assets/images/life/location-map.svg and
+# is regenerated locally by scripts/build_location_map.py.
+city: "Bengaluru"
+country: "India"
+display: "Bengaluru, India"
+map: "/assets/images/life/location-map.svg"
+map_alt: "City-level outline map of Bengaluru"
+attribution: "Map data © OpenStreetMap contributors"
+attribution_url: "https://www.openstreetmap.org/copyright"
+visited:
+  - name: "India"
+  - name: "Japan"
+  - name: "Thailand"
+  - name: "UAE"

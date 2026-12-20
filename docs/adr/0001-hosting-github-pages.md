@@ -2,6 +2,7 @@
 
 - **Status:** Accepted
 - **Date:** 2026-12-19
+- **Updated:** 2026-12-20 for hybrid publication
 
 ## Context
 
@@ -18,21 +19,26 @@ the repository is public and the dashboard needs data from private sources.
 Stay on **GitHub Pages** with the existing Jekyll build workflow. There are no
 server-side endpoints for the dashboard.
 
-- Personal data is pulled by a **local Mac sync job** (see ADR 0002) and
-  written into static `_data/life/*` files.
-- The iPhone health ping writes via an **iOS Shortcut → GitHub
-  `repository_dispatch`**, handled by the existing workflow (ADR 0004).
-- No credentials live in the repository. Local tokens live in
-  `~/.config/life-sync/` on the Mac with mode `600`; the Shortcut's
-  fine-grained PAT lives only in the Shortcut.
-- The data is a snapshot, not real-time. Delays of up to an hour (or one
-  daily ping for steps) are acceptable for this personal page.
+- Publication is **hybrid** (ADR 0002): a local Mac sync auto-publishes only
+  its allowlisted generated snapshots and Reading cover to `main`; all code,
+  design, documentation, and manual content changes still use pull requests.
+- The iPhone Health ping uses **iOS Shortcut → GitHub `repository_dispatch`**.
+  The existing workflow validates the three metrics and writes only
+  `_data/life/fitness.json` before building (ADR 0004).
+- No credentials live in the repository. Local tokens/config live in
+  `~/.config/life-sync/` on the Mac with restricted permissions; the
+  Shortcut's fine-grained PAT lives only in the Shortcut. Weather's private
+  city-centre values never enter Jekyll data, logs, or commits.
+- The final `/life` contract has 14 tiles (ADR 0003). Data is a snapshot, not
+  real-time: hourly/local and daily source delays, plus YouTube's public
+  cache lag, are acceptable for this personal page.
 
 ## Consequences
 
 - No hosting migration, nameserver change, or monthly bill.
-- No secrets are exposed by the public repo; Actions secrets are not needed
-  for v1.
-- True real-time now-playing and sub-hour music updates are out of scope. If
-  we ever need them, a small Cloudflare Worker endpoint can be added later
-  without changing the page structure.
+- No secrets are exposed by the public repo. Actions uses its workflow-scoped
+  `GITHUB_TOKEN`; no separate Health Actions secret is needed because the
+  phone holds the dispatch PAT.
+- True real-time now-playing and sub-hour music updates are out of scope.
+  Listening remains the public **Songs on repeat** shelf, not play history
+  (ADR 0006).
