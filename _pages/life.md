@@ -17,6 +17,8 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
 {% if x_peak == nil or x_peak == 0 %}{% assign x_peak = 1 %}{% endif %}
 {% assign site_peak = life.site.daily | map: "views" | sort | last %}
 {% if site_peak == nil or site_peak == 0 %}{% assign site_peak = 1 %}{% endif %}
+{% assign featured_photo = site.data.photos | where: "featured", true | first %}
+{% if featured_photo == nil %}{% assign featured_photo = site.data.photos | first %}{% endif %}
 
 <div class="life-head">
   <div class="life-head-bar">
@@ -412,6 +414,29 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
         <h3>No writing yet</h3>
         <p>New notes will appear here as soon as they are published.</p>
       </div>
+    {% endif %}
+  </article>
+
+  <article class="tile tile--photos">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+        Photos
+      </h2>
+      <a class="tile-chip chip-link" href="{{ '/photos/' | relative_url }}">{{ site.data.photos | size }} photos</a>
+    </header>
+    {% if featured_photo %}
+    <a class="photos-feature" href="{{ '/photos/' | relative_url }}" aria-label="View the photos gallery: {{ featured_photo.caption | escape }}">
+      <span class="photos-feature-media">
+        <img src="{{ featured_photo.src | relative_url }}" alt="{{ featured_photo.alt | escape }}" loading="lazy" decoding="async">
+      </span>
+      <span class="photos-feature-copy">
+        <span class="photos-feature-kicker">Selected frame</span>
+        <span class="photos-feature-caption">{{ featured_photo.caption }}</span>
+        <span class="photos-feature-desc">{{ featured_photo.alt }}</span>
+        <span class="photos-feature-link">Browse the gallery <span aria-hidden="true">&#8599;</span></span>
+      </span>
+    </a>
     {% endif %}
   </article>
 

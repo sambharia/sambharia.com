@@ -1,2 +1,21 @@
-# Add photos here when ready.
-[]
+# Curated local photos from public posts, downloaded once and stored locally.
+# Assets are resized, compressed, and stripped of EXIF/location metadata.
+- src: /assets/images/photos/autumn-temple.jpg
+  alt: "A curved-roof pavilion framed by autumn foliage and reflected in a pond."
+  caption: "Autumn in Japan"
+  featured: true
+- src: /assets/images/photos/autumn-pond.jpg
+  alt: "Orange and green autumn trees reflected in a calm pond under a clear blue sky."
+  caption: "Autumn in Japan"
+- src: /assets/images/photos/torii-gate.jpg
+  alt: "A stone path passing through vermilion torii gates beneath yellow autumn leaves."
+  caption: "Autumn in Japan"
+- src: /assets/images/photos/tokyo-street.jpg
+  alt: "A sunlit city street in Tokyo lined with tall glass office buildings and pedestrians."
+  caption: "Arrived in Japan"
+- src: /assets/images/photos/pink-city.jpg
+  alt: "A pink sandstone building in Jaipur beneath a clear blue sky."
+  caption: "Pink City, Jaipur"
+- src: /assets/images/photos/bangalore-street.jpg
+  alt: "A motorcycle parked beside a wet Bengaluru street at night, lit by warm light from nearby buildings."
+  caption: "Bengaluru"

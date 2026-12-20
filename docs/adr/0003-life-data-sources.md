@@ -19,6 +19,7 @@ risk. The user does not want to pay for subscriptions and uses an iPhone
 | **Reading** | Apple Books local SQLite DB (read-only) + local EPUB cover | hourly | Local Mac only; reflects books synced to the Mac; no book text published |
 | **Shipping** | Public GitHub events API + daily-cached public contribution graph | live / daily | Public only; no token; events rate-limited per IP |
 | **Location** | Manual city-level `_data/life/location.yml` + committed static SVG map | manual | Bengaluru, India only; no live map, device position, or exact location |
+| **Photos** | Manual `_data/photos.yml` + local optimized JPEGs from user-approved public posts | manual | One-time local processing strips EXIF/location and other metadata; no live scraping or remote image hotlinks |
 
 Rejected alternatives:
 

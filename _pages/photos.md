@@ -1,7 +1,7 @@
 ---
 layout: page
 title: photos
-permalink: /photos
+permalink: /photos/
 ---
 
 <div class="photos-page">
@@ -12,11 +12,11 @@ permalink: /photos
   <div class="photo-grid">
     {% for photo in site.data.photos %}
       <figure class="photo-card">
-        <a href="{{ site.baseurl }}{{ photo.src }}" class="photo-link">
-          <img src="{{ site.baseurl }}{{ photo.src }}" alt="{{ photo.alt }}" loading="lazy">
+        <a href="{{ photo.src | relative_url }}" class="photo-link" aria-label="Open full-size photo: {{ photo.caption | escape }}">
+          <img src="{{ photo.src | relative_url }}" alt="{{ photo.alt | escape }}" loading="lazy" decoding="async">
         </a>
         {% if photo.caption %}
-          <figcaption>{{ photo.caption }}</figcaption>
+          <figcaption>{{ photo.caption | escape }}</figcaption>
         {% endif %}
       </figure>
     {% endfor %}
