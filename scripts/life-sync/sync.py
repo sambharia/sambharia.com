@@ -29,6 +29,7 @@ import csv
 import json
 import logging
 import os
+import re
 import sqlite3
 import subprocess
 import sys
@@ -282,28 +283,33 @@ def sync_reading(
     tz,
     db_path: Path | None = None,
     repo: Path | None = None,
-) -> bool:
+) -> list[Path]:
     db = db_path or find_books_db()
     if db is None:
         log.warning("Reading: Apple Books database not found; keeping last snapshot")
-        return False
+        return []
     try:
         rows = read_books_rows(db, tz)
     except sqlite3.Error as exc:
         log.warning("Reading: could not read Apple Books database (%s); keeping last snapshot", exc)
-        return False
+        return []
     payload = summarize_reading(rows, now, tz)
     if payload is None:
         log.warning("Reading: no Apple Books entries with an open date; keeping last snapshot")
-        return False
+        return []
+    changed_paths: list[Path] = []
     if repo is not None:
-        media_sync.sync_reading_cover(rows, payload, repo)
+        if media_sync.sync_reading_cover(rows, payload, repo):
+            cover_url = payload.get("cover_url")
+            if isinstance(cover_url, str) and cover_url.startswith("/assets/images/life/"):
+                changed_paths.append(repo / cover_url.lstrip("/"))
     changed = write_if_changed(data_dir / "reading.json", payload, now)
     if changed:
+        changed_paths.insert(0, data_dir / "reading.json")
         log.info("Reading: updated -> %s (%.1f%%)", payload["title"], payload["progress_pct"])
     else:
         log.info("Reading: unchanged (%s, %.1f%%)", payload["title"], payload["progress_pct"])
-    return changed
+    return changed_paths
 
 
 # ---------------------------------------------------------------------------
@@ -889,21 +895,97 @@ def sync_hevy(
 # ---------------------------------------------------------------------------
 
 
-def git_commit_and_push(repo: Path, paths: list[Path]) -> bool:
-    rel = [str(p.relative_to(repo)) for p in paths]
+# Paths that life-sync is allowed to stage, commit, and push automatically.
+# Code, docs, configuration, and manually curated data/assets stay PR-only.
+SYNC_OWNED_DATA_FILES = frozenset(
+    {
+        "reading.json",
+        "music.json",
+        "lifting.json",
+        "site.json",
+        "x.json",
+        "contributions.json",
+        "weather.json",
+    }
+)
+SYNC_OWNED_ASSET_PATTERN = re.compile(
+    r"assets/images/life/book-cover\.(?:jpg|jpeg|png|webp)"
+)
+
+
+class UnsafePathError(ValueError):
+    """Raised when a path is not allowed in an automated sync commit."""
+
+
+def is_sync_owned_path(rel_path: str) -> bool:
+    """True only for sync-generated dashboard data/assets (repo-relative)."""
+    if not rel_path or rel_path.startswith("/") or "\\" in rel_path:
+        return False
+    parts = rel_path.split("/")
+    if any(part in ("", ".", "..") for part in parts):
+        return False
+    if (
+        len(parts) == 3
+        and parts[0] == "_data"
+        and parts[1] == "life"
+        and parts[2] in SYNC_OWNED_DATA_FILES
+    ):
+        return True
+    return bool(SYNC_OWNED_ASSET_PATTERN.fullmatch(rel_path))
+
+
+def _validate_sync_owned_path(repo_root: Path, path: Path) -> str:
+    raw = Path(path)
+    if ".." in raw.parts:
+        raise UnsafePathError(f"refusing path with parent traversal: {raw}")
+    candidate = raw if raw.is_absolute() else repo_root / raw
+    # Resolve the directory portion so symlinked temp roots still compare cleanly,
+    # but keep the final component unresolved so symlink files are detected below.
+    current = candidate.parent.resolve() / candidate.name
+    try:
+        rel = current.relative_to(repo_root)
+    except ValueError as exc:
+        raise UnsafePathError(f"refusing path outside repo: {raw}") from exc
+    if not rel.parts or any(part in ("", ".", "..") for part in rel.parts):
+        raise UnsafePathError(f"refusing unsafe path: {raw}")
+    probe = repo_root
+    for part in rel.parts:
+        probe = probe / part
+        if probe.is_symlink():
+            raise UnsafePathError(f"refusing symlinked path: {rel.as_posix()}")
+    rel_text = rel.as_posix()
+    if not is_sync_owned_path(rel_text):
+        raise UnsafePathError(f"refusing non-sync path: {rel_text}")
+    if not current.is_file():
+        raise UnsafePathError(f"refusing missing or non-file path: {rel_text}")
+    return rel_text
+
+
+def sync_owned_paths(repo: Path, paths: list[Path]) -> list[str]:
+    """Validate every path before any git command runs; raise on unsafe input."""
+    repo_root = Path(repo).resolve()
+    rel: list[str] = []
+    for path in paths:
+        rel_path = _validate_sync_owned_path(repo_root, Path(path))
+        if rel_path not in rel:
+            rel.append(rel_path)
+    return rel
+
+
+def git_commit_and_push(repo: Path, paths: list[Path], runner=None) -> bool:
+    repo_root = Path(repo).resolve()
+    rel = sync_owned_paths(repo_root, paths)
     if not rel:
         return False
-    subprocess.run(["git", "-C", str(repo), "add", "--", *rel], check=True)
-    diff = subprocess.run(
-        ["git", "-C", str(repo), "diff", "--cached", "--quiet", "--", *rel]
-    )
+    run = runner or subprocess.run
+    git = ["git", "-C", str(repo_root), "--literal-pathspecs"]
+    run([*git, "add", "--", *rel], check=True)
+    diff = run([*git, "diff", "--cached", "--quiet", "--", *rel])
     if diff.returncode == 0:
         return False
-    subprocess.run(
+    run(
         [
-            "git",
-            "-C",
-            str(repo),
+            *git,
             "-c",
             "commit.gpgsign=false",
             "commit",
@@ -914,7 +996,29 @@ def git_commit_and_push(repo: Path, paths: list[Path]) -> bool:
         ],
         check=True,
     )
-    push = subprocess.run(["git", "-C", str(repo), "push"], check=False)
+    committed = run(
+        [
+            *git,
+            "diff-tree",
+            "--root",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            "HEAD",
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    committed_files = [
+        line.strip() for line in (committed.stdout or "").splitlines() if line.strip()
+    ]
+    unsafe = sorted(p for p in committed_files if not is_sync_owned_path(p))
+    if unsafe:
+        raise UnsafePathError(
+            "refusing to push commit with non-sync paths: " + ", ".join(unsafe)
+        )
+    push = run(["git", "-C", str(repo_root), "push"], check=False)
     if push.returncode != 0:
         log.error("git push failed (exit %s); changes remain committed locally", push.returncode)
         return False
@@ -996,8 +1100,7 @@ def main(argv=None) -> int:
 
     changed: list[Path] = []
     if not args.skip_reading:
-        if sync_reading(data_dir, now, tz, repo=repo):
-            changed.append(data_dir / "reading.json")
+        changed.extend(sync_reading(data_dir, now, tz, repo=repo))
 
     if not args.skip_listening:
         # Prefer the credential-free public profile. Private history remains
@@ -1053,6 +1156,9 @@ def main(argv=None) -> int:
         if push:
             try:
                 git_commit_and_push(repo, changed)
+            except UnsafePathError as exc:
+                log.error("Refusing auto-commit/push: %s", exc)
+                return 1
             except subprocess.CalledProcessError as exc:
                 log.error("git commit/push failed: %s", exc)
                 return 1

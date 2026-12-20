@@ -4,7 +4,7 @@
   "platform": "X",
   "period_days": 28,
   "posts": 37,
-  "impressions": 8142,
+  "impressions": 8159,
   "engagements": 816,
   "impressions_delta_pct": -83,
   "engagements_delta_pct": -69,
@@ -16,14 +16,10 @@
   "top_post": {
     "text": "こんにちは i’ve arrived in japan https://t.co/IGIc5JREVe",
     "url": "https://x.com/i/status/2127352413749428699",
-    "impressions": 2315,
+    "impressions": 2316,
     "engagements": 464
   },
   "daily": [
-    {
-      "date": "2026-11-22",
-      "views": 0
-    },
     {
       "date": "2026-11-23",
       "views": 482
@@ -54,7 +50,7 @@
     },
     {
       "date": "2026-11-30",
-      "views": 2891
+      "views": 2892
     },
     {
       "date": "2026-12-01",
@@ -106,7 +102,7 @@
     },
     {
       "date": "2026-12-13",
-      "views": 172
+      "views": 173
     },
     {
       "date": "2026-12-14",
@@ -126,12 +122,16 @@
     },
     {
       "date": "2026-12-18",
-      "views": 663
+      "views": 678
     },
     {
       "date": "2026-12-19",
       "views": 0
+    },
+    {
+      "date": "2026-12-20",
+      "views": 0
     }
   ],
-  "updated_at": "2026-12-19T17:42:28+05:30"
+  "updated_at": "2026-12-20T10:33:35+05:30"
 }
