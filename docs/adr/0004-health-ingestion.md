@@ -18,24 +18,17 @@ private.
 
 ## Decision
 
-Use an **iOS Shortcut** with the GitHub **`repository_dispatch`** API:
+Use an **iOS Shortcut** with the GitHub **`repository_dispatch`** API. Update
+it manually on the iPhone because `shortcuts sign` is broken on the operator's
+Mac; the repository does not distribute a signed Shortcut:
 
 1. The Shortcut reads today's samples for the three metrics, sums each metric,
-   and POSTs the following to
-   `POST /repos/sambharia/sambharia.com/dispatches` using a fine-grained PAT
-   limited to this repository (Contents: read/write):
-
-   ```json
-   {
-     "event_type": "life-health",
-     "client_payload": {
-       "date": "YYYY-MM-DD",
-       "steps": 10482,
-       "active_energy_kcal": 496,
-       "distance_km": 7.84
-     }
-   }
-   ```
+   and POSTs to `POST /repos/sambharia/sambharia.com/dispatches` using a
+   fine-grained PAT limited to this repository (Contents: read/write). The
+   request has `event_type: life-health` and a `client_payload` dictionary
+   containing the formatted local date plus numeric `steps`,
+   `active_energy_kcal`, and `distance_km` fields populated from the Shortcut's
+   three daily sums. No example uses a person's Health values.
 
    Missing optional metrics are omitted, not replaced with zero. Existing
    steps-only Shortcuts remain valid. A later partial ping preserves other
