@@ -2387,6 +2387,90 @@ class RepoIntegrationTests(unittest.TestCase):
         life_mobile = life[life.index("@media (max-width: 680px)"):]
         self.assertRegex(life_mobile, r"\.nav-links\s*\{[^}]*gap:\s*0\.[0-9]+em")
 
+    def test_what_i_use_tile_lists_hardware_only(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--uses[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "life page is missing the What I use tile")
+        tile = match.group(0)
+        self.assertIn("What I use", tile)
+        self.assertIn("life.uses", tile)
+        self.assertNotIn("software", tile.lower())
+
+        data = (self.ROOT / "_data/life/uses.yml").read_text(encoding="utf-8")
+        devices = re.findall(r"^\s*- name:\s*\"?([^\n\"]+)\"?\s*$", data, re.MULTILINE)
+        self.assertEqual(devices, ["MacBook Air M1", "AirPods Pro 3", "iPhone 13"])
+        self.assertNotIn("software", data.lower())
+
+    def test_socials_tile_reuses_existing_site_links(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--socials[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "life page is missing the Socials tile")
+        tile = match.group(0)
+        self.assertIn("Socials", tile)
+        self.assertIn("life.socials", tile)
+        self.assertIn('rel="noopener"', tile)
+        self.assertIn("aria-label", tile)
+
+        data = (self.ROOT / "_data/life/socials.yml").read_text(encoding="utf-8")
+        existing_links = (self.ROOT / "_includes/footer.html").read_text(
+            encoding="utf-8"
+        ) + (self.ROOT / "_pages/index.md").read_text(encoding="utf-8")
+        for url in [
+            "https://x.com/sambharia",
+            "https://github.com/sambharia",
+            "https://www.linkedin.com/in/sambharia",
+            "mailto:sam.siddharth10@gmail.com",
+        ]:
+            self.assertIn(url, data)
+            self.assertIn(url, existing_links, f"{url} is not an existing site link")
+        for handle in ["@sambharia", "in/sambharia", "Email"]:
+            self.assertIn(handle, data)
+
+    def test_blog_tile_derives_latest_writing_at_build_time(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--blog[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "life page is missing the Blog tile")
+        tile = match.group(0)
+        for needle in [
+            "site.notes",
+            'sort: "last_modified_at_timestamp"',
+            "note.title",
+            "note.url",
+            "last_modified_at",
+            'href="{{ site.baseurl }}/writing"',
+        ]:
+            self.assertIn(needle, tile)
+        # Sensible empty state when no writing exists yet.
+        self.assertIn("{% else %}", tile)
+        self.assertIn("No writing", tile)
+        # Derived from the local collection only: no feed, CMS, or remote fetch.
+        lowered = tile.lower()
+        for banned in ["rss", "feed.xml", "http://", "https://", "site.data.blog"]:
+            self.assertNotIn(banned, lowered)
+        self.assertTrue(list((self.ROOT / "_notes").glob("*.md")))
+
+    def test_content_tiles_fit_the_bento_grid(self):
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = re.search(
+            r"\.tile--uses,\s*\.tile--socials,\s*\.tile--blog\s*\{([^}]*)\}", scss
+        )
+        self.assertIsNotNone(desktop, "new tiles have no desktop grid spans")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*span 4")
+
+        tablet = scss.split("@media (max-width: 1020px)", 1)[1].split(
+            "@media (max-width: 680px)", 1
+        )[0]
+        self.assertRegex(tablet, r"\.tile--uses[\s\S]*?grid-column:\s*span 2")
+
+        for cls in (".uses-list", ".social-list", ".blog-title"):
+            self.assertIn(cls, scss)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
