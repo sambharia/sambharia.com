@@ -2,6 +2,8 @@
 
 - **Status:** Accepted (bike odometer deferred to phase 2)
 - **Date:** 2026-12-19
+- **Updated:** 2026-12-20; interim card-count/layout consequences are
+  superseded by ADR 0003's final 14-tile contract
 
 ## Context
 
@@ -61,8 +63,9 @@ GitHub Pages hosting, aggregated values only.
 
 ### Dashboard
 
-- Add two cards to the bento grid: **X** and **Site** (6-column half-width on
-  desktop, full-width stacked on mobile/tablet), each with 28-day bars.
+- **X** and **Site** are source-backed tiles in the final 14-tile grid
+  defined by ADR 0003; their earlier interim half-width layout is not a
+  current contract. Each retains its 28-day bars.
 - Data files: `_data/life/x.json` and `_data/life/site.json`. Unconnected
   sources show **Not connected** with empty metrics, not fixture values. The
   footer note remains removed per UI feedback.
@@ -77,13 +80,16 @@ per-trip detail is to be stored publicly.
 
 ## Consequences
 
-- Card count grows from six to eight; both new cards are $0 and need a
-  one-time credential/cloud setup.
+- The original “six to eight” card-count consequence is superseded by ADR
+  0003's final 14-tile set. X and Site need a one-time credential/cloud setup;
+  the GA4 Data API itself remains free within its normal quota.
 - Hourly local sync does not increase API traffic: X and GA4 are fetched at
-  most once per local day unless `--force-x`/`--force-site` is passed.
+  most once per local day unless `--force-x`/`--force-site` is passed. Only
+  their generated JSON is eligible for auto-publication under ADR 0002.
 - X access remains the most fragile source (session expiry, query-id churn,
   and the cheapest X Premium tier may or may not expose the dashboard table);
   CSV import keeps the card usable without it.
 - GA4 setup requires knowing the numeric property id and granting the service
   account Viewer access. No GA4 cookies or OAuth user tokens are used.
-- No paid APIs and no credentials in the public repo.
+- No paid data APIs and no credentials in the public repo. The existing X
+  Premium subscription is an account prerequisite, not a paid API integration.

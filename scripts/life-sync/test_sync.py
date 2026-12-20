@@ -3312,5 +3312,112 @@ class RepoIntegrationTests(unittest.TestCase):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         self.assertIn(".tile--photos", scss)
 
+class DomainDocumentationTests(unittest.TestCase):
+    ROOT = Path(__file__).resolve().parents[2]
+
+    def read_doc(self, relative_path):
+        return (self.ROOT / relative_path).read_text(encoding="utf-8")
+
+    def test_glossary_covers_the_final_fourteen_tile_contracts(self):
+        glossary = self.read_doc("GLOSSARY.md")
+        self.assertIn("Current set (14)", glossary)
+        for tile in (
+            "Fitness",
+            "Listening",
+            "Lifting",
+            "Reading",
+            "Shipping",
+            "X",
+            "Site",
+            "Location",
+            "What I use",
+            "Weather",
+            "Photos",
+            "Socials",
+            "Blog",
+            "Theme toggle",
+        ):
+            self.assertIn(tile, glossary)
+        normalized = " ".join(glossary.split())
+        for contract in (
+            "**Hybrid publishing**",
+            "**Fitness rings**",
+            "nearest 100",
+            "nearest 10 kcal",
+            "nearest 0.1 km",
+            "public-only",
+            "Songs on repeat",
+            "life-theme",
+            "MacBook Air M1",
+            "AirPods Pro 3",
+            "iPhone 13",
+            "last_modified_at_timestamp",
+        ):
+            self.assertIn(contract, normalized)
+
+    def test_adrs_explicitly_resolve_superseded_operating_contracts(self):
+        sources = self.read_doc("docs/adr/0003-life-data-sources.md")
+        self.assertIn("final 14-tile", sources)
+        self.assertIn("supersedes", sources)
+        for tile in (
+            "What I use",
+            "Socials",
+            "Blog",
+            "Theme toggle",
+        ):
+            self.assertIn(tile, sources)
+
+        sync_adr = self.read_doc("docs/adr/0002-local-first-data-sync.md")
+        for contract in (
+            "**Updated:** 2026-12-20",
+            "hybrid",
+            "SYNC_OWNED_DATA_FILES",
+            "_data/life/fitness.json",
+            "dedicated clean checkout of `main`",
+            "Pull requests",
+        ):
+            self.assertIn(contract, sync_adr)
+
+        media_adr = self.read_doc("docs/adr/0006-public-media-and-contributions.md")
+        self.assertRegex(media_adr, r"supersed(?:es|ed)")
+        self.assertIn("not an approved fallback", media_adr)
+        self.assertNotIn("Keep the old private-history importer as optional fallback code", media_adr)
+
+        analytics_adr = " ".join(
+            self.read_doc("docs/adr/0005-analytics-and-bike.md").split()
+        )
+        self.assertIn("superseded by ADR 0003", analytics_adr)
+        self.assertNotIn("Card count grows from six to eight;", analytics_adr)
+
+    def test_setup_runbook_preserves_phone_privacy_and_publish_ownership(self):
+        setup = self.read_doc("docs/LIFE_SETUP.md")
+        for instruction in (
+            "`shortcuts sign` is broken on this Mac",
+            "manually on the iPhone",
+            "Steps total",
+            "Energy total",
+            "Distance total",
+            "active_energy_kcal",
+            "distance_km",
+            "--import-health-export",
+            "--goal-active-energy-kcal",
+            "--goal-distance-km",
+            "Open-Meteo",
+            "city centre",
+            "Photos (manual, user-approved public posts)",
+            "metadata-stripped",
+            "SYNC_OWNED_DATA_FILES",
+            "assets/images/life/book-cover",
+            "dedicated clean checkout of `main`",
+            "bundle exec jekyll build",
+            "git status --short",
+        ):
+            self.assertIn(instruction, setup)
+        self.assertNotIn("commits only changed `_data/life/*.json`", setup)
+        self.assertNotIn("private-history importer remains", setup)
+
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
