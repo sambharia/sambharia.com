@@ -4,7 +4,7 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
 
 - **Life dashboard** — the public `/life/` page: a bento-style snapshot of
   Siddharth's days, rendered by Jekyll from `_data/life/`.
-- **Card / tile** — one unit on the dashboard. Current set (11): Steps,
+- **Card / tile** — one unit on the dashboard. Current set (11): Fitness,
   Listening, Lifting, Reading, Shipping, X, Site, Location, What I use,
   Socials, and Blog. Sleep, Recovery, and Writing were dropped.
 - **Snapshot** — the most recent successfully synced values for a card. The
@@ -22,9 +22,16 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   repeat** shelf, polled hourly without cookies. It is not chronological
   private history. Tracks, artist/album links, and real artwork are public
   metadata; click-to-play previews come from public iTunes search results.
-- **Health ping** — a daily iOS Shortcut that reads today's step count from
-  Apple Health and POSTs a `repository_dispatch` event to GitHub. Steps are
-  rounded to the nearest 100 before being stored.
+- **Health ping** — a daily iOS Shortcut that reads today's Steps, Active
+  Energy, and Walking/Running Distance from Apple Health and POSTs a
+  `repository_dispatch` event to GitHub. Partial payloads retain previously
+  recorded metrics without fabricating missing ones.
+- **Fitness rings** — three iPhone-backed daily goal rings: Steps (nearest
+  100), Active Energy (nearest 10 kcal), and Walking/Running Distance (nearest
+  0.1 km). Default goals are 10,000 steps, 500 kcal, and 8 km; goals are
+  configurable. The Fitness snapshot keeps up to 60 rounded daily totals, the
+  current week, and a Steps streak. Watch-only Move/Exercise/Stand metrics are
+  not used.
 - **Lifting metrics** — from Hevy: weekly volume (kg, sum of `weight_kg * reps`
   on normal sets), sessions this week, last workout, and a PR chosen by best
   estimated 1RM (Epley). Built from the local Hevy web API fetch, with CSV

@@ -507,7 +507,7 @@ body.life-body {
   }
 }
 
-.tile--steps {
+.tile--fitness {
   grid-column: span 7;
   grid-row: span 2;
 }
@@ -776,7 +776,7 @@ a.chip-link:visited {
   margin-top: auto;
 }
 
-.bar-chart--steps {
+.bar-chart--fitness {
   height: 132px;
   padding-top: 18px;
 }
@@ -854,23 +854,221 @@ a.chip-link:visited {
 }
 
 // ---------------------------------------------------------------------------
-// Steps
+// Fitness — concentric daily goal rings and weekly metric bars
 // ---------------------------------------------------------------------------
 
-.tile--steps > .big-number {
-  margin-top: 2px;
+.fitness-overview {
+  display: grid;
+  grid-template-columns: minmax(160px, 0.85fr) minmax(0, 1.15fr);
+  align-items: center;
+  gap: 24px;
 }
 
-.steps-foot {
+.fitness-rings {
+  position: relative;
+  width: min(100%, 200px);
+  margin: 0 auto;
+  aspect-ratio: 1;
+}
+
+.fitness-rings-svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.fitness-ring-track,
+.fitness-ring-progress {
+  fill: none;
+  stroke-width: 10;
+}
+
+.fitness-ring-track {
+  stroke: var(--track);
+}
+
+.fitness-ring-progress {
+  stroke-linecap: round;
+  transition: stroke-dasharray 0.5s ease;
+}
+
+.fitness-ring--steps .fitness-ring-progress {
+  stroke: var(--rose);
+}
+
+.fitness-ring--active-energy .fitness-ring-progress {
+  stroke: var(--amber);
+}
+
+.fitness-ring--distance .fitness-ring-progress {
+  stroke: var(--green);
+}
+
+.fitness-rings-caption {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  color: var(--ink-muted);
+  font-size: 0.58rem;
+  font-weight: 650;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.fitness-goals,
+.fitness-week-legend {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.fitness-goals {
+  display: grid;
+  gap: 12px;
+}
+
+.fitness-goal {
+  position: relative;
+  min-width: 0;
+  padding-left: 13px;
+
+  &::before {
+    content: "";
+    position: absolute;
+    top: 3px;
+    bottom: 3px;
+    left: 0;
+    width: 3px;
+    border-radius: 99px;
+  }
+}
+
+.fitness-goal--steps::before { background: var(--rose); }
+.fitness-goal--active-energy::before { background: var(--amber); }
+.fitness-goal--distance::before { background: var(--green); }
+
+.fitness-goal-name {
+  display: block;
+  color: var(--ink-soft);
+  font-size: 0.7rem;
+  font-weight: 650;
+  line-height: 1.2;
+}
+
+.fitness-goal-value {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin: 3px 0 2px;
+  color: var(--ink);
+  font-size: 0.74rem;
+  line-height: 1.2;
+
+  strong {
+    font-size: 1.45rem;
+    font-variant-numeric: tabular-nums;
+    letter-spacing: -0.035em;
+  }
+}
+
+.fitness-goal-target {
+  display: block;
+  color: var(--ink-muted);
+  font-size: 0.64rem;
+  line-height: 1.35;
+}
+
+.fitness-week-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 16px;
+}
+
+.fitness-week-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 4px 18px;
-  margin-top: 16px;
-  padding-top: 0;
+  gap: 9px;
+  color: var(--ink-muted);
+  font-size: 0.58rem;
 
-  span {
-    white-space: nowrap;
+  li::before {
+    content: "";
+    display: inline-block;
+    width: 5px;
+    height: 5px;
+    margin-right: 4px;
+    border-radius: 50%;
+    vertical-align: 1px;
   }
+}
+
+.fitness-key--steps::before { background: var(--rose); }
+.fitness-key--active-energy::before { background: var(--amber); }
+.fitness-key--distance::before { background: var(--green); }
+
+.bar-chart--fitness {
+  height: 100px;
+  margin-top: 8px;
+  padding-top: 4px;
+}
+
+.fitness-bar-group {
+  align-items: flex-end;
+  justify-content: center;
+  gap: 3px;
+  overflow: visible;
+  border-radius: 0;
+  background: transparent;
+}
+
+.fitness-bar {
+  display: block;
+  width: min(10px, 28%);
+  min-height: 2px;
+  border-radius: 99px;
+  opacity: 0.38;
+  transform-origin: bottom;
+  animation: life-rise 0.75s cubic-bezier(0.2, 0.7, 0.2, 1) both;
+
+  &:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 3px;
+  }
+}
+
+.fitness-bar--steps { background: var(--rose); }
+.fitness-bar--active-energy { background: var(--amber); }
+.fitness-bar--distance { background: var(--green); }
+
+.bar-col.is-today .fitness-bar {
+  opacity: 1;
+}
+
+.fitness-bar.is-empty {
+  height: 0 !important;
+  min-height: 0;
+  opacity: 0;
+  animation: none;
+}
+
+.fitness-foot {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+  margin-top: 10px;
+  padding-top: 0;
+}
+
+.fitness-chart-note {
+  flex-basis: 100%;
+  font-size: 0.62rem;
 }
 
 // ---------------------------------------------------------------------------
@@ -1872,7 +2070,7 @@ a.music-link:visited {
     grid-template-columns: repeat(6, minmax(0, 1fr));
   }
 
-  .tile--steps,
+  .tile--fitness,
   .tile--music,
   .tile--location,
   .tile--shipping {
@@ -1953,8 +2151,13 @@ a.music-link:visited {
     border-radius: 20px;
   }
 
-  .bar-chart--steps {
-    height: 116px;
+  .fitness-overview {
+    grid-template-columns: minmax(140px, 0.8fr) minmax(0, 1.2fr);
+    gap: 16px;
+  }
+
+  .bar-chart--fitness {
+    height: 100px;
   }
 
   .album-art {

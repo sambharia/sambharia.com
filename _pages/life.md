@@ -3,14 +3,18 @@ layout: life
 title: Life, lately
 id: life
 permalink: /life/
-description: "A small window into Siddharth's days — steps, lifting, reading, listening, shipping, and life in Bengaluru."
+description: "A small window into Siddharth's days — fitness, lifting, reading, listening, shipping, and life in Bengaluru."
 ---
 
 {% assign life = site.data.life %}
 {% assign reading_pct = life.reading.progress_pct %}
 {% assign visited_count = life.location.visited | size %}
-{% assign steps_peak = life.steps.week | map: "value" | sort | last %}
-{% if steps_peak == nil or steps_peak == 0 %}{% assign steps_peak = 1 %}{% endif %}
+{% assign steps_peak = life.fitness.week_peaks.steps | default: 1 %}
+{% if steps_peak == 0 %}{% assign steps_peak = 1 %}{% endif %}
+{% assign energy_peak = life.fitness.week_peaks.active_energy_kcal | default: 1 %}
+{% if energy_peak == 0 %}{% assign energy_peak = 1 %}{% endif %}
+{% assign distance_peak = life.fitness.week_peaks.distance_km | default: 1 %}
+{% if distance_peak == 0 %}{% assign distance_peak = 1 %}{% endif %}
 {% assign lifting_peak = life.lifting.week | map: "value" | sort | last %}
 {% if lifting_peak == nil or lifting_peak == 0 %}{% assign lifting_peak = 1 %}{% endif %}
 {% assign x_peak = life.x.daily | map: "views" | sort | last %}
@@ -30,43 +34,87 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
 
 <div class="bento" id="life-grid">
 
-  <article class="tile tile--steps{% if life.steps.sample %} tile--unconnected{% endif %}">
+  <article class="tile tile--fitness{% if life.fitness.sample %} tile--unconnected{% endif %}">
     <header class="tile-head">
       <h2 class="tile-label">
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 16c0-1.1.9-2 2-2h1.5a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2ZM14.5 8c0-1.1.9-2 2-2H18a2 2 0 0 1 2 2v2a2 2 0 0 1-2 2h-1.5a2 2 0 0 1-2-2V8Z"></path><path d="M6.5 14V9.5M12 11v3M17.5 16v-4.5"></path></svg>
-        Steps
+        Fitness
       </h2>
-      {% if life.steps.sample %}
-        <span class="tile-chip chip-soft">Not connected</span>
-      {% else %}
-        <span class="tile-chip {% if life.steps.vs_yesterday_pct >= 0 %}chip-up{% else %}chip-soft{% endif %}">
-          {% if life.steps.vs_yesterday_pct > 0 %}+{% endif %}{{ life.steps.vs_yesterday_pct }}% vs yesterday
-        </span>
-      {% endif %}
+      <span class="tile-chip chip-soft">Daily activity</span>
     </header>
-    {% if life.steps.sample %}
+    {% if life.fitness.sample %}
       <div class="tile-empty">
-        <span class="empty-mark" aria-hidden="true">↗</span>
+        <span class="tile-chip chip-soft">Not connected</span>
         <h3>Waiting for your iPhone</h3>
-        <p>Daily step totals will appear here after the one-time Health Shortcut is connected.</p>
+        <p>Rounded daily Fitness totals will appear here after the Health Shortcut is connected.</p>
       </div>
     {% else %}
-      <span class="big-number big-number--xl" data-format="number">{{ life.steps.today }}</span><span class="unit">steps today</span>
-      <div class="bar-chart bar-chart--steps" role="img" aria-label="Steps over this week">
-        {% for day in life.steps.week %}
-          {% assign h = day.value | times: 100.0 | divided_by: steps_peak | round %}
-          <div class="bar-col{% if forloop.index0 == life.steps.today_index %} is-today{% endif %}{% if day.value == 0 %} is-empty{% endif %}" title="{{ day.value }} steps on {{ day.day }}" data-tooltip="{{ day.value }} steps on {{ day.day }}">
-            <div class="bar-track">
-              <span class="bar-fill" style="height: {{ h }}%;"></span>
+      <div class="fitness-overview">
+        <div class="fitness-rings" role="img" aria-label="Fitness goals for {{ life.fitness.today_date | date: '%B %-d, %Y' }}. Steps: {{ life.fitness.today | default: 'Not available' }} of {{ life.fitness.goals.steps }} steps. Active Energy: {{ life.fitness.today_active_energy_kcal | default: 'Not available' }} of {{ life.fitness.goals.active_energy_kcal }} kilocalories. Walking/Running Distance: {{ life.fitness.today_distance_km | default: 'Not available' }} of {{ life.fitness.goals.distance_km }} kilometres.">
+          {% assign steps_pct = life.fitness.goal_progress_pct.steps | default: 0 %}
+          {% assign energy_pct = life.fitness.goal_progress_pct.active_energy_kcal | default: 0 %}
+          {% assign distance_pct = life.fitness.goal_progress_pct.distance_km | default: 0 %}
+          <svg class="fitness-rings-svg" viewBox="0 0 160 160" aria-hidden="true" focusable="false">
+            <g class="fitness-ring fitness-ring--steps" transform="rotate(-90 80 80)">
+              <circle class="fitness-ring-track" cx="80" cy="80" r="64"></circle>
+              <circle class="fitness-ring-progress" cx="80" cy="80" r="64" pathLength="100" stroke-dasharray="{{ steps_pct }} 100"></circle>
+            </g>
+            <g class="fitness-ring fitness-ring--active-energy" transform="rotate(-90 80 80)">
+              <circle class="fitness-ring-track" cx="80" cy="80" r="49"></circle>
+              <circle class="fitness-ring-progress" cx="80" cy="80" r="49" pathLength="100" stroke-dasharray="{{ energy_pct }} 100"></circle>
+            </g>
+            <g class="fitness-ring fitness-ring--distance" transform="rotate(-90 80 80)">
+              <circle class="fitness-ring-track" cx="80" cy="80" r="34"></circle>
+              <circle class="fitness-ring-progress" cx="80" cy="80" r="34" pathLength="100" stroke-dasharray="{{ distance_pct }} 100"></circle>
+            </g>
+          </svg>
+          <span class="fitness-rings-caption" aria-hidden="true">Today</span>
+        </div>
+        <ul class="fitness-goals">
+          <li class="fitness-goal fitness-goal--steps">
+            <span class="fitness-goal-name">Steps</span>
+            <p class="fitness-goal-value">{% if life.fitness.today == nil %}<span>Not available</span>{% else %}<strong data-format="number">{{ life.fitness.today }}</strong><span>steps</span>{% endif %}</p>
+            <span class="fitness-goal-target">Goal <span data-format="number">{{ life.fitness.goals.steps }}</span> steps</span>
+          </li>
+          <li class="fitness-goal fitness-goal--active-energy">
+            <span class="fitness-goal-name">Active Energy</span>
+            <p class="fitness-goal-value">{% if life.fitness.today_active_energy_kcal == nil %}<span>Not available</span>{% else %}<strong data-format="number">{{ life.fitness.today_active_energy_kcal }}</strong><span>kcal</span>{% endif %}</p>
+            <span class="fitness-goal-target">Goal <span data-format="number">{{ life.fitness.goals.active_energy_kcal }}</span> kcal</span>
+          </li>
+          <li class="fitness-goal fitness-goal--distance">
+            <span class="fitness-goal-name">Distance</span>
+            <p class="fitness-goal-value">{% if life.fitness.today_distance_km == nil %}<span>Not available</span>{% else %}<strong>{{ life.fitness.today_distance_km }}</strong><span>km</span>{% endif %}</p>
+            <span class="fitness-goal-target">Walking/Running Distance &middot; Goal {{ life.fitness.goals.distance_km }} km</span>
+          </li>
+        </ul>
+      </div>
+      <div class="fitness-week-head">
+        <p class="mini-label">This week</p>
+        <ul class="fitness-week-legend" aria-label="Weekly bar colours">
+          <li class="fitness-key--steps">Steps</li>
+          {% if life.fitness.active_energy_history != empty %}<li class="fitness-key--active-energy">Active Energy</li>{% endif %}
+          {% if life.fitness.distance_history != empty %}<li class="fitness-key--distance">Distance</li>{% endif %}
+        </ul>
+      </div>
+      <div class="bar-chart bar-chart--fitness" role="img" aria-label="Weekly Steps, Active Energy, and Walking/Running Distance. Each metric is scaled to its own weekly maximum; hover or focus a bar for its value and date.">
+        {% for day in life.fitness.week %}
+          {% assign steps_h = day.value | times: 100.0 | divided_by: steps_peak | round %}
+          {% assign energy_h = day.active_energy_kcal | default: 0 | times: 100.0 | divided_by: energy_peak | round %}
+          {% assign distance_h = day.distance_km | default: 0 | times: 100.0 | divided_by: distance_peak | round %}
+          <div class="bar-col{% if forloop.index0 == life.fitness.today_index %} is-today{% endif %}">
+            <div class="bar-track fitness-bar-group">
+              <span class="fitness-bar fitness-bar--steps{% if day.value == 0 %} is-empty{% endif %}" style="height: {{ steps_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.value }} steps" title="{{ day.date }} · {{ day.value }} steps" data-tooltip="{{ day.date }} · {{ day.value }} steps"></span>
+              {% if day.active_energy_kcal != nil %}<span class="fitness-bar fitness-bar--active-energy{% if day.active_energy_kcal == 0 %} is-empty{% endif %}" style="height: {{ energy_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.active_energy_kcal }} kilocalories Active Energy" title="{{ day.date }} · {{ day.active_energy_kcal }} kcal Active Energy" data-tooltip="{{ day.date }} · {{ day.active_energy_kcal }} kcal Active Energy"></span>{% endif %}
+              {% if day.distance_km != nil %}<span class="fitness-bar fitness-bar--distance{% if day.distance_km == 0 %} is-empty{% endif %}" style="height: {{ distance_h }}%;" tabindex="0" role="img" aria-label="{{ day.date }}: {{ day.distance_km }} kilometres Walking/Running Distance" title="{{ day.date }} · {{ day.distance_km }} km Walking/Running Distance" data-tooltip="{{ day.date }} · {{ day.distance_km }} km Walking/Running Distance"></span>{% endif %}
             </div>
-            <span class="bar-label">{{ day.day }}</span>
+            <span class="bar-label" aria-hidden="true">{{ day.day }}</span>
           </div>
         {% endfor %}
       </div>
-      <div class="tile-foot steps-foot">
-        {% if life.steps.distance_km %}<span><strong>{{ life.steps.distance_km }}</strong> km</span>{% endif %}
-        {% if life.steps.active_minutes %}<span><strong>{{ life.steps.active_minutes }}</strong> active min</span>{% endif %}
-        <span><strong>{{ life.steps.streak_days }}</strong>-day streak</span>
+      <div class="tile-foot fitness-foot">
+        <span><strong>{{ life.fitness.streak_days }}</strong>-day Steps streak</span>
+        <span>{{ life.fitness.today_date | date: "%b %-d" }} totals</span>
+        <span class="fitness-chart-note">Weekly bars use a separate scale for each metric</span>
       </div>
     {% endif %}
   </article>

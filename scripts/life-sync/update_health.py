@@ -1,17 +1,28 @@
 #!/usr/bin/env python3
-"""Merge an iPhone Health steps ping into _data/life/steps.json.
+"""Merge an iPhone Health ping into _data/life/fitness.json.
 
 Invoked by .github/workflows/jekyll.yml on a `life-health` repository_dispatch
-from the user's iOS Shortcut. Only two fields are accepted in the payload:
+from the user's iOS Shortcut. Accepted fields are:
 
-    {"date": "2026-12-19", "steps": 10482}
+    {
+      "date": "2026-12-19",
+      "steps": 10482,
+      "active_energy_kcal": 496,
+      "distance_km": 7.84
+    }
 
-Privacy: raw Health samples never leave the phone. Steps are rounded to the
-nearest 100 and only a small daily history is published.
+At least one metric is required. Older steps-only Shortcuts remain valid;
+active energy and distance may be omitted (they are never fabricated). Legacy
+aliases `active_energy` and `distance` are also accepted.
+
+Privacy: raw Health samples never leave the phone. Values are rounded before
+publication (steps to 100, active energy to 10 kcal, distance to 0.1 km) and
+only the latest 60 daily totals are stored.
 
 Usage:
-    update_health.py --payload '{"steps": 10482}'
+    update_health.py --payload '{"steps": 10482, "active_energy_kcal": 496, "distance_km": 7.84}'
     update_health.py --payload-file payload.json
+    update_health.py --import-health-export ~/Downloads/export.zip
 """
 
 from __future__ import annotations
@@ -33,8 +44,37 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 DEFAULT_TZ = "Asia/Kolkata"
 DAY_LABELS = ["M", "T", "W", "T", "F", "S", "S"]
 MAX_STEPS = 200_000
+MAX_ACTIVE_ENERGY_KCAL = 20_000
+MAX_DISTANCE_KM = 500.0
 MAX_AGE_DAYS = 14
 KEEP_DAYS = 60
+
+METRIC_STEPS = "steps"
+METRIC_ACTIVE_ENERGY = "active_energy_kcal"
+METRIC_DISTANCE = "distance_km"
+METRICS = (METRIC_STEPS, METRIC_ACTIVE_ENERGY, METRIC_DISTANCE)
+METRIC_DISPLAY = {
+    METRIC_STEPS: "steps",
+    METRIC_ACTIVE_ENERGY: "active energy",
+    METRIC_DISTANCE: "distance",
+}
+METRIC_HISTORY_KEY = {
+    METRIC_STEPS: "history",
+    METRIC_ACTIVE_ENERGY: "active_energy_history",
+    METRIC_DISTANCE: "distance_history",
+}
+PAYLOAD_ALIASES = {
+    METRIC_STEPS: ("steps",),
+    METRIC_ACTIVE_ENERGY: ("active_energy_kcal", "active_energy"),
+    METRIC_DISTANCE: ("distance_km", "distance"),
+}
+DEFAULT_GOALS = {
+    METRIC_STEPS: 10000,
+    METRIC_ACTIVE_ENERGY: 500,
+    METRIC_DISTANCE: 8.0,
+}
+FITNESS_FILENAME = "fitness.json"
+LEGACY_FILENAME = "steps.json"
 
 
 def resolve_tz(name: str | None):
@@ -44,40 +84,81 @@ def resolve_tz(name: str | None):
         return datetime.now().astimezone().tzinfo
 
 
-def _clean_number(value) -> float:
+def _clean_number(value, label: str, max_value: float) -> float:
     if isinstance(value, bool) or value is None:
-        raise ValueError("steps must be a number")
+        raise ValueError(f"{label} must be a number")
     if isinstance(value, (int, float)):
         number = float(value)
     elif isinstance(value, str):
         text = value.strip().replace(",", "")
         if not text:
-            raise ValueError("steps must be a number")
+            raise ValueError(f"{label} must be a number")
         try:
             number = float(text)
         except ValueError as exc:
-            raise ValueError("steps must be a number") from exc
+            raise ValueError(f"{label} must be a number") from exc
     else:
-        raise ValueError("steps must be a number")
+        raise ValueError(f"{label} must be a number")
     if not math.isfinite(number):
-        raise ValueError("steps must be finite")
-    if number < 0 or number > MAX_STEPS:
-        raise ValueError(f"steps must be between 0 and {MAX_STEPS}")
+        raise ValueError(f"{label} must be finite")
+    if number < 0 or number > max_value:
+        raise ValueError(f"{label} must be between 0 and {max_value}")
     return number
 
 
 def round_steps(value: float) -> int:
     """Round to the nearest 100 (half-up)."""
-    whole = int(round(value))
-    return ((whole + 50) // 100) * 100
+    return int(math.floor(float(value) / 100.0 + 0.5 + 1e-9) * 100)
+
+
+def round_active_energy(value: float) -> int:
+    """Round kcal to the nearest 10 (half-up)."""
+    return int(math.floor(float(value) / 10.0 + 0.5 + 1e-9) * 10)
+
+
+def round_distance(value: float) -> float:
+    """Round km to the nearest 0.1 (half-up)."""
+    return math.floor(float(value) * 10.0 + 0.5 + 1e-9) / 10.0
+
+
+def _round_metric(metric: str, value: float):
+    if metric == METRIC_STEPS:
+        return round_steps(value)
+    if metric == METRIC_ACTIVE_ENERGY:
+        return round_active_energy(value)
+    return round_distance(value)
+
+
+def _max_metric(metric: str) -> float:
+    if metric == METRIC_STEPS:
+        return MAX_STEPS
+    if metric == METRIC_ACTIVE_ENERGY:
+        return MAX_ACTIVE_ENERGY_KCAL
+    return MAX_DISTANCE_KM
+
+
+def _payload_metric(payload: dict, metric: str):
+    for key in PAYLOAD_ALIASES[metric]:
+        if key in payload:
+            return key, payload[key]
+    return None, None
 
 
 def validate_payload(
     payload, now: datetime, tz, allow_historical: bool = False
-) -> tuple[date, int]:
+) -> tuple[date, dict]:
     if not isinstance(payload, dict):
         raise ValueError("payload must be a JSON object")
-    steps = round_steps(_clean_number(payload.get("steps")))
+
+    metrics: dict = {}
+    for metric in METRICS:
+        key, raw_value = _payload_metric(payload, metric)
+        if key is None or raw_value is None:
+            continue
+        number = _clean_number(raw_value, METRIC_DISPLAY[metric], _max_metric(metric))
+        metrics[metric] = _round_metric(metric, number)
+    if not metrics:
+        raise ValueError("payload must include at least one health metric")
 
     raw_date = payload.get("date")
     local_today = now.astimezone(tz).date()
@@ -96,7 +177,58 @@ def validate_payload(
             raise ValueError(f"date is more than {MAX_AGE_DAYS} days old")
         if delta < -1:
             raise ValueError("date is in the future")
-    return day, steps
+    return day, metrics
+
+
+def _goal_number(value, metric: str):
+    number = _clean_number(value, f"{METRIC_DISPLAY[metric]} goal", 10_000_000)
+    if number <= 0:
+        raise ValueError(f"{METRIC_DISPLAY[metric]} goal must be positive")
+    if metric == METRIC_STEPS:
+        return int(round(number))
+    if metric == METRIC_ACTIVE_ENERGY:
+        return int(round(number))
+    return float(number)
+
+
+def _valid_goals(raw) -> dict:
+    goals: dict = {}
+    if not isinstance(raw, dict):
+        return goals
+    for metric in METRICS:
+        value = raw.get(metric)
+        if value is None:
+            for alias in PAYLOAD_ALIASES[metric][1:]:
+                if alias in raw:
+                    value = raw.get(alias)
+                    break
+        if value is None:
+            continue
+        try:
+            goals[metric] = _goal_number(value, metric)
+        except ValueError:
+            continue
+    return goals
+
+
+def normalize_goals(overrides=None, base=None) -> dict:
+    goals = dict(DEFAULT_GOALS)
+    goals.update(_valid_goals(base))
+    if overrides is None:
+        return goals
+    if not isinstance(overrides, dict):
+        raise ValueError("goals must be a JSON object")
+    for metric in METRICS:
+        value = overrides.get(metric)
+        if value is None:
+            for alias in PAYLOAD_ALIASES[metric][1:]:
+                if alias in overrides:
+                    value = overrides.get(alias)
+                    break
+        if value is None:
+            continue
+        goals[metric] = _goal_number(value, metric)
+    return goals
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -115,10 +247,11 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
         raise
 
 
-def _valid_history(raw) -> dict[str, int]:
-    history: dict[str, int] = {}
+def _valid_history(raw, metric: str) -> dict:
+    history: dict = {}
     if not isinstance(raw, dict):
         return history
+    max_value = _max_metric(metric)
     for key, value in raw.items():
         if not isinstance(key, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", key):
             continue
@@ -128,9 +261,164 @@ def _valid_history(raw) -> dict[str, int]:
             continue
         if isinstance(value, bool) or not isinstance(value, (int, float)):
             continue
-        if math.isfinite(value) and 0 <= value <= MAX_STEPS:
-            history[key] = int(value)
+        if math.isfinite(value) and 0 <= value <= max_value:
+            history[key] = _round_metric(metric, float(value))
     return history
+
+
+def _load_existing(data_dir: Path) -> dict:
+    for name in (FITNESS_FILENAME, LEGACY_FILENAME):
+        path = Path(data_dir) / name
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                return loaded
+        except (OSError, ValueError):
+            continue
+    return {}
+
+
+def _histories_from_existing(existing: dict) -> dict:
+    histories = {metric: {} for metric in METRICS}
+    if existing.get("sample") is True:
+        return histories
+
+    raw_steps = existing.get("history")
+    if isinstance(raw_steps, dict):
+        for key, value in raw_steps.items():
+            if isinstance(value, dict):
+                # Tolerate a nested history shape from an external tool.
+                for metric in METRICS:
+                    for alias in PAYLOAD_ALIASES[metric]:
+                        if alias in value:
+                            single = _valid_history({key: value[alias]}, metric)
+                            histories[metric].update(single)
+                            break
+            else:
+                single = _valid_history({key: value}, METRIC_STEPS)
+                histories[METRIC_STEPS].update(single)
+    histories[METRIC_ACTIVE_ENERGY].update(
+        _valid_history(existing.get("active_energy_history"), METRIC_ACTIVE_ENERGY)
+    )
+    histories[METRIC_DISTANCE].update(
+        _valid_history(existing.get("distance_history"), METRIC_DISTANCE)
+    )
+    return histories
+
+
+def _prune_histories(histories: dict) -> dict:
+    dates = sorted(
+        set().union(*(set(history.keys()) for history in histories.values()))
+    )
+    keep = set(dates[-KEEP_DAYS:])
+    return {
+        metric: {
+            day: value
+            for day, value in sorted(histories.get(metric, {}).items())
+            if day in keep
+        }
+        for metric in METRICS
+    }
+
+
+def _build_snapshot(
+    histories: dict, goals: dict, now: datetime, tz, include_updated_at: bool = True
+) -> dict:
+    all_dates = sorted(
+        set().union(*(set(history.keys()) for history in histories.values()))
+    )
+    if not all_dates:
+        raise ValueError("no health history available")
+    latest_text = all_dates[-1]
+    latest = date.fromisoformat(latest_text)
+    steps_history = histories.get(METRIC_STEPS, {})
+    energy_history = histories.get(METRIC_ACTIVE_ENERGY, {})
+    distance_history = histories.get(METRIC_DISTANCE, {})
+
+    snapshot: dict = {"sample": False}
+    if latest_text in steps_history:
+        snapshot["today"] = steps_history[latest_text]
+    if latest_text in energy_history:
+        snapshot["today_active_energy_kcal"] = energy_history[latest_text]
+    if latest_text in distance_history:
+        snapshot["today_distance_km"] = distance_history[latest_text]
+    snapshot["today_date"] = latest_text
+    snapshot["goals"] = dict(goals)
+    snapshot["goal_progress_pct"] = {}
+    for metric, today_key in (
+        (METRIC_STEPS, "today"),
+        (METRIC_ACTIVE_ENERGY, "today_active_energy_kcal"),
+        (METRIC_DISTANCE, "today_distance_km"),
+    ):
+        if today_key in snapshot:
+            percent = min(
+                100, math.floor(snapshot[today_key] / goals[metric] * 100 + 0.5)
+            )
+            snapshot["goal_progress_pct"][metric] = percent
+
+    today_steps = steps_history.get(latest_text)
+    yesterday_value = steps_history.get((latest - timedelta(days=1)).isoformat())
+    if today_steps is not None and yesterday_value and yesterday_value > 0:
+        vs_yesterday = round((today_steps - yesterday_value) / yesterday_value * 100)
+    else:
+        vs_yesterday = 0
+    snapshot["vs_yesterday_pct"] = vs_yesterday
+
+    week_start = latest - timedelta(days=latest.weekday())
+    week = []
+    for i in range(7):
+        day_iso = (week_start + timedelta(days=i)).isoformat()
+        entry = {
+            "day": DAY_LABELS[i],
+            "date": day_iso,
+            "value": steps_history.get(day_iso, 0),
+        }
+        if day_iso in energy_history:
+            entry[METRIC_ACTIVE_ENERGY] = energy_history[day_iso]
+        if day_iso in distance_history:
+            entry[METRIC_DISTANCE] = distance_history[day_iso]
+        week.append(entry)
+    snapshot["today_index"] = latest.weekday()
+    snapshot["week"] = week
+    week_start_text = week_start.isoformat()
+    snapshot["week_peaks"] = {}
+    for metric in METRICS:
+        history = histories.get(metric, {})
+        peak = max(
+            (
+                value
+                for day, value in history.items()
+                if week_start_text <= day <= latest_text
+            ),
+            default=0,
+        )
+        # Avoid division by zero in Liquid for empty/all-zero weekly histories.
+        snapshot["week_peaks"][metric] = max(peak, 1)
+
+    streak = 0
+    cursor = latest
+    while steps_history.get(cursor.isoformat(), 0) > 0:
+        streak += 1
+        cursor -= timedelta(days=1)
+    snapshot["streak_days"] = streak
+
+    snapshot["history"] = dict(steps_history)
+    snapshot["active_energy_history"] = dict(energy_history)
+    snapshot["distance_history"] = dict(distance_history)
+    if include_updated_at:
+        snapshot["updated_at"] = now.astimezone(tz).isoformat(timespec="seconds")
+    return snapshot
+
+
+def _metric_summary(metrics: dict) -> str:
+    parts = []
+    if METRIC_STEPS in metrics:
+        parts.append(f"{metrics[METRIC_STEPS]:,} steps")
+    if METRIC_ACTIVE_ENERGY in metrics:
+        parts.append(f"{metrics[METRIC_ACTIVE_ENERGY]:,} kcal")
+    if METRIC_DISTANCE in metrics:
+        parts.append(f"{metrics[METRIC_DISTANCE]:.1f} km")
+    return ", ".join(parts)
 
 
 def apply_health_payload(
@@ -139,72 +427,39 @@ def apply_health_payload(
     now: datetime,
     tz,
     allow_historical: bool = False,
+    goals=None,
 ) -> tuple[bool, str]:
-    """Validate, merge and write steps.json. Returns (changed, message)."""
+    """Validate, merge and write fitness.json. Returns (changed, message)."""
     try:
-        day, steps = validate_payload(payload, now, tz, allow_historical=allow_historical)
+        day, metrics = validate_payload(payload, now, tz, allow_historical=allow_historical)
+        existing = _load_existing(Path(data_dir))
+        existing_goals = _valid_goals(existing.get("goals"))
+        final_goals = normalize_goals(
+            goals, base=existing_goals if existing_goals else None
+        )
     except ValueError as exc:
         return False, f"ignored health ping: {exc}"
 
-    path = Path(data_dir) / "steps.json"
-    existing = {}
-    try:
-        loaded = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(loaded, dict):
-            existing = loaded
-    except (OSError, ValueError):
-        existing = {}
-
-    # Never blend real pings with the shipped sample history.
-    history = {} if existing.get("sample") is True else _valid_history(existing.get("history"))
-    history[day.isoformat()] = steps
-
-    ordered = sorted(history.items())
-    if len(ordered) > KEEP_DAYS:
-        ordered = ordered[-KEEP_DAYS:]
-    history = dict(ordered)
-
-    latest_text, today_value = ordered[-1]
-    latest = date.fromisoformat(latest_text)
-    yesterday = history.get((latest - timedelta(days=1)).isoformat())
-    if yesterday and yesterday > 0:
-        vs_yesterday = round((today_value - yesterday) / yesterday * 100)
-    else:
-        vs_yesterday = 0
-
-    week_start = latest - timedelta(days=latest.weekday())
-    week = [
-        {
-            "day": DAY_LABELS[i],
-            "date": (week_start + timedelta(days=i)).isoformat(),
-            "value": history.get((week_start + timedelta(days=i)).isoformat(), 0),
-        }
-        for i in range(7)
-    ]
-
-    streak = 0
-    cursor = latest
-    while history.get(cursor.isoformat(), 0) > 0:
-        streak += 1
-        cursor -= timedelta(days=1)
-
-    snapshot = {
-        "sample": False,
-        "today": today_value,
-        "streak_days": streak,
-        "vs_yesterday_pct": vs_yesterday,
-        "today_index": latest.weekday(),
-        "week": week,
-        "history": history,
-    }
+    path = Path(data_dir) / FITNESS_FILENAME
+    histories = _histories_from_existing(existing)
+    for metric, value in metrics.items():
+        histories[metric][day.isoformat()] = value
+    histories = _prune_histories(histories)
+    snapshot = _build_snapshot(
+        histories, final_goals, now, tz, include_updated_at=False
+    )
 
     previous = {k: v for k, v in existing.items() if k != "updated_at"}
     if previous == snapshot:
-        return False, f"steps snapshot unchanged ({latest_text}: {steps:,})"
+        latest_text = snapshot["today_date"]
+        summary = _metric_summary(metrics)
+        return False, f"fitness snapshot unchanged ({latest_text}: {summary})"
 
     snapshot["updated_at"] = now.astimezone(tz).isoformat(timespec="seconds")
     _atomic_write_json(path, snapshot)
-    return True, f"steps updated for {latest_text}: {steps:,}"
+    latest_text = snapshot["today_date"]
+    summary = _metric_summary(metrics)
+    return True, f"fitness updated for {latest_text}: {summary}"
 
 
 def import_health_export(
@@ -212,14 +467,17 @@ def import_health_export(
     data_dir: Path,
     now: datetime,
     tz,
+    goals=None,
 ) -> tuple[bool, str]:
-    """Backfill rounded daily steps from an Apple Health export ZIP.
+    """Backfill rounded daily totals for all three metrics from an Apple Health export ZIP.
 
     Unlike a live Shortcut ping, a historical import may contain older dates.
     Only daily sums are retained in memory; the raw XML is streamed and never
-    extracted. The existing writer keeps only the latest 60 daily totals.
+    extracted. All three metrics must be present; otherwise the import fails
+    closed and leaves the existing snapshot untouched. The writer keeps only
+    the latest 60 daily totals.
     """
-    daily_totals: Counter[str] = Counter()
+    daily_totals = {metric: Counter() for metric in METRICS}
     with zipfile.ZipFile(archive_path) as archive:
         try:
             source = archive.open("apple_health_export/export.xml")
@@ -229,81 +487,154 @@ def import_health_export(
             for _, element in ET.iterparse(source, events=("end",)):
                 if element.tag != "Record":
                     continue
-                if element.get("type") == "HKQuantityTypeIdentifierStepCount":
-                    day = element.get("startDate", "")[:10]
-                    try:
-                        parsed_day = date.fromisoformat(day)
-                        value = float(element.get("value", ""))
-                    except ValueError:
+                record_type = element.get("type")
+                metric = None
+                factor = 1.0
+                if record_type == "HKQuantityTypeIdentifierStepCount":
+                    metric = METRIC_STEPS
+                elif record_type == "HKQuantityTypeIdentifierActiveEnergyBurned":
+                    metric = METRIC_ACTIVE_ENERGY
+                    unit = element.get("unit")
+                    if unit not in (None, "", "kcal"):
                         element.clear()
                         continue
-                    if math.isfinite(value) and 0 <= value <= MAX_STEPS:
-                        daily_totals[parsed_day.isoformat()] += value
+                elif record_type == "HKQuantityTypeIdentifierDistanceWalkingRunning":
+                    metric = METRIC_DISTANCE
+                    unit = element.get("unit")
+                    if unit in (None, "", "km"):
+                        factor = 1.0
+                    elif unit in ("mi", "mile", "miles"):
+                        factor = 1.609344
+                    else:
+                        element.clear()
+                        continue
+                if metric is None:
+                    element.clear()
+                    continue
+
+                day_text = element.get("startDate", "")[:10]
+                try:
+                    parsed_day = date.fromisoformat(day_text)
+                    value = float(element.get("value", ""))
+                except ValueError:
+                    element.clear()
+                    continue
+                if (
+                    math.isfinite(value)
+                    and 0 <= value <= _max_metric(metric)
+                ):
+                    daily_totals[metric][parsed_day.isoformat()] += value * factor
                 # Discard raw samples immediately, including source/device metadata.
                 element.clear()
 
-    if not daily_totals:
-        raise ValueError("Health export contains no valid step records")
+    missing = [metric for metric in METRICS if not daily_totals[metric]]
+    if missing:
+        names = ", ".join(METRIC_DISPLAY[metric] for metric in missing)
+        raise ValueError(
+            f"Health export is missing valid records for {names}; refusing to fabricate"
+        )
 
-    # Build the full aggregate once, then write once. This avoids repeatedly
-    # pruning historical dates before older records have been processed.
-    latest_day = max(daily_totals)
-    changed, message = apply_health_payload(
-        {"date": latest_day, "steps": round_steps(daily_totals[latest_day])},
-        data_dir,
-        now,
-        tz,
-        allow_historical=True,
+    histories = {
+        metric: {
+            day: _round_metric(metric, total)
+            for day, total in daily_totals[metric].items()
+        }
+        for metric in METRICS
+    }
+    histories = _prune_histories(histories)
+
+    existing = _load_existing(Path(data_dir))
+    existing_goals = _valid_goals(existing.get("goals"))
+    final_goals = normalize_goals(goals, base=existing_goals if existing_goals else None)
+    snapshot = _build_snapshot(
+        histories, final_goals, now, tz, include_updated_at=True
     )
-    if not changed and not message.startswith("steps snapshot unchanged"):
-        raise ValueError(message)
-
-    path = data_dir / "steps.json"
-    snapshot = json.loads(path.read_text(encoding="utf-8"))
-    ordered = sorted(
-        (day, round_steps(total)) for day, total in daily_totals.items()
-    )[-KEEP_DAYS:]
-    snapshot["history"] = dict(ordered)
-    if len(ordered) == 1:
-        snapshot["updated_at"] = now.astimezone(tz).isoformat(timespec="seconds")
+    path = Path(data_dir) / FITNESS_FILENAME
     _atomic_write_json(path, snapshot)
-    return True, f"Imported {len(ordered)} rounded daily step totals from Apple Health"
+    total_days = len(
+        set().union(*(set(history.keys()) for history in histories.values()))
+    )
+    return (
+        True,
+        f"Imported {total_days} rounded daily totals for steps, active energy, "
+        f"and distance from Apple Health",
+    )
+
+
+def _parse_now(value: str, tz):
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        raise ValueError("invalid --now value")
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=tz)
+    return parsed
+
+
+def _cli_goals(args) -> dict:
+    goals = {}
+    if args.goal_steps is not None:
+        goals[METRIC_STEPS] = args.goal_steps
+    if args.goal_active_energy_kcal is not None:
+        goals[METRIC_ACTIVE_ENERGY] = args.goal_active_energy_kcal
+    if args.goal_distance_km is not None:
+        goals[METRIC_DISTANCE] = args.goal_distance_km
+    return goals or None
 
 
 def main(argv=None) -> int:
-    parser = argparse.ArgumentParser(description="Apply a Health steps ping to steps.json")
+    parser = argparse.ArgumentParser(description="Apply a Health ping to fitness.json")
     parser.add_argument("--payload", help="JSON payload string")
     parser.add_argument("--payload-file", help="Read JSON payload from a file")
     parser.add_argument(
         "--import-health-export",
-        help="Backfill rounded daily steps from a private Apple Health export ZIP",
+        help="Backfill rounded daily totals for all three metrics from a private Apple Health export ZIP",
     )
     parser.add_argument(
         "--data-dir",
         default=str(Path(__file__).resolve().parents[2] / "_data/life"),
-        help="Directory containing steps.json",
+        help="Directory containing fitness.json",
     )
     parser.add_argument("--timezone", default=DEFAULT_TZ)
     parser.add_argument("--now", help="Override current time (ISO 8601); for tests")
+    parser.add_argument("--goal-steps", type=int, help="Steps goal (default 10000)")
+    parser.add_argument(
+        "--goal-active-energy-kcal",
+        type=int,
+        help="Active energy goal in kcal (default 500)",
+    )
+    parser.add_argument(
+        "--goal-distance-km",
+        type=float,
+        help="Walking/running distance goal in km (default 8)",
+    )
     args = parser.parse_args(argv)
 
+    tz = resolve_tz(args.timezone)
+    try:
+        goals = _cli_goals(args)
+        if goals is not None:
+            normalize_goals(goals)
+    except ValueError as exc:
+        print(f"ignored health request: {exc}", file=sys.stderr)
+        return 1 if args.import_health_export else 0
+
     if args.import_health_export:
-        tz = resolve_tz(args.timezone)
-        now = datetime.now(tz)
         if args.now:
             try:
-                now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
-                if now.tzinfo is None:
-                    now = now.replace(tzinfo=tz)
+                now = _parse_now(args.now, tz)
             except ValueError:
                 print("ignored Health import: invalid --now value", file=sys.stderr)
                 return 1
+        else:
+            now = datetime.now(tz)
         try:
             changed, message = import_health_export(
                 Path(args.import_health_export).expanduser(),
                 Path(args.data_dir),
                 now,
                 tz,
+                goals=goals,
             )
         except (OSError, ValueError, zipfile.BadZipFile, ET.ParseError) as exc:
             print(f"ignored Health import: {exc}", file=sys.stderr)
@@ -329,19 +660,18 @@ def main(argv=None) -> int:
         print(f"ignored health ping: invalid JSON ({exc})", file=sys.stderr)
         return 0
 
-    tz = resolve_tz(args.timezone)
     if args.now:
         try:
-            now = datetime.fromisoformat(args.now.replace("Z", "+00:00"))
-            if now.tzinfo is None:
-                now = now.replace(tzinfo=tz)
+            now = _parse_now(args.now, tz)
         except ValueError:
             print("ignored health ping: invalid --now value", file=sys.stderr)
             return 0
     else:
         now = datetime.now(tz)
 
-    changed, message = apply_health_payload(payload, Path(args.data_dir), now, tz)
+    changed, message = apply_health_payload(
+        payload, Path(args.data_dir), now, tz, goals=goals
+    )
     print(message)
     return 0
 
