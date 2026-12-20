@@ -4,9 +4,9 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
 
 - **Life dashboard** — the public `/life/` page: a bento-style snapshot of
   Siddharth's days, rendered by Jekyll from `_data/life/`.
-- **Card / tile** — one unit on the dashboard. Current set (8): Steps,
-  Listening, Lifting, Reading, Shipping, X, Site, Places. Sleep, Recovery,
-  and Writing were dropped.
+- **Card / tile** — one unit on the dashboard. Current set (11): Steps,
+  Listening, Lifting, Reading, Shipping, X, Site, Location, What I use,
+  Socials, and Blog. Sleep, Recovery, and Writing were dropped.
 - **Snapshot** — the most recent successfully synced values for a card. The
   page is static HTML rebuilt when data changes; it is not a live stream.
 - **Sample data** — the unconnected state marked with `"sample": true` in a
@@ -33,10 +33,10 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   public events API, with static fallback values in `_data/life/shipping.yml`.
   Includes a daily-cached 371-day public contribution heatmap in
   `_data/life/contributions.json`; no token is used.
-- **Places** — country-level map of places visited: India (home), Japan,
-  Thailand, and the UAE (labelled Dubai, UAE). Manual data in
-  `_data/life/places.yml`; no API.
-- **Home** — India, marked distinctly on the Places map.
+- **Location** — fixed city-level tile showing Bengaluru, India with a
+  locally committed static SVG map. Manual data in `_data/life/location.yml`;
+  no live map requests, device position, or exact location. The visited list
+  retains India, Japan, Thailand, and the UAE.
 - **Site analytics** — sambharia.com GA4 Data API snapshot (`_data/life/site.json`):
   28-day pageviews/active users vs. the previous 28 days, daily bars ending
   yesterday, and top page path. Credentials: local service-account key plus

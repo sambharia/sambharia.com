@@ -3,12 +3,12 @@ layout: life
 title: Life, lately
 id: life
 permalink: /life/
-description: "A small window into Siddharth's days — steps, lifting, reading, listening, shipping, and the places he's been."
+description: "A small window into Siddharth's days — steps, lifting, reading, listening, shipping, and life in Bengaluru."
 ---
 
 {% assign life = site.data.life %}
 {% assign reading_pct = life.reading.progress_pct %}
-{% assign places_count = life.places.countries | size %}
+{% assign visited_count = life.location.visited | size %}
 {% assign steps_peak = life.steps.week | map: "value" | sort | last %}
 {% if steps_peak == nil or steps_peak == 0 %}{% assign steps_peak = 1 %}{% endif %}
 {% assign lifting_peak = life.lifting.week | map: "value" | sort | last %}
@@ -326,31 +326,93 @@ description: "A small window into Siddharth's days — steps, lifting, reading, 
     {% endif %}
   </article>
 
-  <article class="tile tile--places">
+  <article class="tile tile--location" aria-labelledby="location-card-label">
+    <header class="tile-head">
+      <h2 class="tile-label" id="location-card-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"></path><circle cx="12" cy="10" r="2.5"></circle></svg>
+        Location
+      </h2>
+      <span class="tile-chip chip-soft">City level</span>
+    </header>
+    <div class="location-body">
+      <div class="location-map">
+        <img src="{{ life.location.map | relative_url }}" alt="{{ life.location.map_alt | escape }}" loading="lazy" width="420" height="320">
+        <p class="location-city">{{ life.location.display }}</p>
+        <a class="location-attribution" href="{{ life.location.attribution_url }}" target="_blank" rel="noopener">{{ life.location.attribution }}</a>
+      </div>
+      <div class="location-travel">
+        <h3 class="mini-label">Visited &middot; {{ visited_count }} countries</h3>
+        <ul class="location-visited">
+          {% for country in life.location.visited %}
+            <li>{{ country.name }}</li>
+          {% endfor %}
+        </ul>
+      </div>
+    </div>
+  </article>
+
+  <article class="tile tile--uses">
     <header class="tile-head">
       <h2 class="tile-label">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M3 12h18M12 3c2.5 2.5 3.8 5.6 3.8 9s-1.3 6.5-3.8 9c-2.5-2.5-3.8-5.6-3.8-9S9.5 5.5 12 3Z"></path></svg>
-        Places
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="12" rx="2"></rect><path d="M2 20h20M9 16v4M15 16v4"></path></svg>
+        What I use
       </h2>
-      <span class="tile-chip chip-soft">{{ places_count }} countries &middot; home is India</span>
+      <span class="tile-chip chip-soft">Hardware</span>
     </header>
-    <div class="places-body">
-      <div class="places-map">
-        {% include life-map.svg %}
+    <ul class="uses-list">
+      {% for device in life.uses.devices %}
+        <li class="use-item">
+          <span class="use-mark" aria-hidden="true"></span>
+          <span class="use-text">
+            <span class="use-name">{{ device.name }}</span>
+            <span class="use-kind">{{ device.kind }}</span>
+          </span>
+        </li>
+      {% endfor %}
+    </ul>
+  </article>
+
+  <article class="tile tile--socials">
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path></svg>
+        Socials
+      </h2>
+      <span class="tile-chip chip-soft">Say hi</span>
+    </header>
+    <ul class="social-list">
+      {% for link in life.socials.links %}
+        <li>
+          <a class="social-link" href="{{ link.url }}"{% unless link.url contains "mailto:" %} target="_blank"{% endunless %} rel="noopener" aria-label="{{ link.label }} — {{ link.handle }}">
+            <span class="social-label">{{ link.label }}</span>
+            <span class="social-handle">{{ link.handle }}</span>
+          </a>
+        </li>
+      {% endfor %}
+    </ul>
+  </article>
+
+  <article class="tile tile--blog">
+    {% assign notes = site.notes | sort: "last_modified_at_timestamp" | reverse %}
+    {% assign latest_note = notes | first %}
+    <header class="tile-head">
+      <h2 class="tile-label">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 20h9"></path><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"></path></svg>
+        Blog
+      </h2>
+      <a class="tile-chip chip-link internal-link" href="{{ site.baseurl }}/writing">All writing</a>
+    </header>
+    {% if latest_note %}
+      <p class="blog-date">{{ latest_note.last_modified_at | date: "%b %-d, %Y" }}</p>
+      <h3 class="blog-title"><a class="blog-link internal-link" href="{{ site.baseurl }}{{ latest_note.url }}">{{ latest_note.title }}</a></h3>
+      <p class="blog-meta">Latest writing</p>
+    {% else %}
+      <div class="tile-empty">
+        <span class="empty-mark" aria-hidden="true">&#9998;</span>
+        <h3>No writing yet</h3>
+        <p>New notes will appear here as soon as they are published.</p>
       </div>
-      <ul class="places-list">
-        {% for place in life.places.countries %}
-          <li class="place{% if place.home %} place--home{% endif %}">
-            <span class="place-pin" aria-hidden="true"></span>
-            <span class="place-text">
-              <span class="place-name">{{ place.label }}</span>
-              <span class="place-note">{{ place.note }}{% if place.name != place.label %} &middot; {{ place.name }}{% endif %}</span>
-            </span>
-            <span class="place-code">{{ place.code }}</span>
-          </li>
-        {% endfor %}
-      </ul>
-    </div>
+    {% endif %}
   </article>
 
 </div>

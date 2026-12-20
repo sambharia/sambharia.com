@@ -1,0 +1,15 @@
+# Static social links (manual). Mirrors the links already used in
+# _includes/footer.html and _pages/index.md; keep them in sync.
+links:
+  - label: "X"
+    handle: "@sambharia"
+    url: "https://x.com/sambharia"
+  - label: "GitHub"
+    handle: "sambharia"
+    url: "https://github.com/sambharia"
+  - label: "LinkedIn"
+    handle: "in/sambharia"
+    url: "https://www.linkedin.com/in/sambharia"
+  - label: "Email"
+    handle: "sam.siddharth10@gmail.com"
+    url: "mailto:sam.siddharth10@gmail.com"
