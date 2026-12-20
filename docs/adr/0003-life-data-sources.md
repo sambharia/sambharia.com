@@ -13,7 +13,7 @@ risk. The user does not want to pay for subscriptions and uses an iPhone
 
 | Card | Source | Freshness | Risk / notes |
 |---|---|---|---|
-| **Steps** | Apple Health → daily iOS Shortcut → GitHub `repository_dispatch` | daily | No account risk; PAT stored only in the Shortcut |
+| **Fitness** | Apple Health Steps, Active Energy, and Walking/Running Distance → daily iOS Shortcut → GitHub `repository_dispatch` | daily | No account risk; PAT stored only in the Shortcut; see ADR 0004 |
 | **Listening** | Public YouTube Music profile's Songs on repeat (ADR 0006) | hourly | No cookies; public repeat shelf, not chronological history |
 | **Lifting** | Hevy local web API fetch using copied Bearer token, once/day; free CSV import fallback | daily | Unofficial; stop on 401/403; re-copy token when expired |
 | **Reading** | Apple Books local SQLite DB (read-only) + local EPUB cover | hourly | Local Mac only; reflects books synced to the Mac; no book text published |

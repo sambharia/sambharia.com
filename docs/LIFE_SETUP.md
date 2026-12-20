@@ -19,7 +19,7 @@ keys into chat, an issue, or a commit.
 3. Open `https://sambharia.com/life/` once the workflow finishes.
 
 The workflow also listens for `repository_dispatch` events of type
-`life-health` for the daily Steps ping (see section 4).
+`life-health` for the daily Fitness ping (see section 3).
 
 ---
 
@@ -68,7 +68,7 @@ hourly empty commits.
 | Lifting | Hevy web API / CSV import | once/day | `hevy_token.txt` |
 | X | x.com Premium analytics GraphQL replay / CSV import | once/day | `x_analytics.json` |
 | Site | sambharia.com GA4 Data API | once/day | `ga4_service_account.json` + `ga4_property_id` |
-| Steps | iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
+| Fitness | Steps, Active Energy, and Walking/Running Distance from iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
 | Shipping | Public GitHub events + contribution graph | live / once/day | none |
 | Location | Manual city label/visited countries + static city-level SVG | manual | none |
 
@@ -214,7 +214,11 @@ Requires `google-auth`, which `install.sh` installs into the venv. On
 401/403 the log shows `STOP` and keeps the last snapshot — check the service
 account is still Viewer on the property.
 
-### Steps (iPhone Shortcut + GitHub `repository_dispatch`)
+### Fitness (iPhone Shortcut + GitHub `repository_dispatch`)
+
+The Fitness tile uses three iPhone metrics: **Steps**, **Active Energy**, and
+**Walking/Running Distance**. It does not use Apple Watch-only Move, Exercise,
+or Stand metrics. Default goals are 10,000 steps, 500 kcal, and 8 km.
 
 For a one-time historical backfill, use Apple's **Health → profile → Export All
 Health Data** and share `export.zip` to this Mac. Keep that ZIP private, then run:
@@ -224,17 +228,32 @@ python3 scripts/life-sync/update_health.py \
   --import-health-export ~/Downloads/export.zip
 ```
 
-The importer streams the XML inside the ZIP, ignores every metric except steps,
-and publishes only daily sums rounded to the nearest 100. It retains at most 60
-days and never extracts raw Health samples into the repository. Historical dates
-are permitted only through this local importer; live Shortcut pings still use
-the 14-day validation limit. Commit the resulting snapshot through a PR.
+The importer streams the XML inside the ZIP, sums only those three metrics by
+day, and rounds daily totals to the nearest 100 steps, 10 kcal, and 0.1 km. It
+retains at most 60 recorded dates and never extracts raw Health samples or
+source/device metadata into the repository. If any metric is unavailable or the
+export is invalid, it fails closed and leaves the existing snapshot untouched.
+Historical dates are permitted only through this local importer; live Shortcut
+pings still use the 14-day validation limit. Commit the resulting snapshot
+through a PR.
 
-For ongoing updates, install the provided signed **Life Steps Ping** Shortcut
-from iCloud Drive. Replace `REPLACE_WITH_GITHUB_TOKEN` in its Authorization
-header with the repository-scoped token below, then run it once and allow Steps
-read access. Raw Health samples never leave the iPhone. The Shortcut sends only
-today's sum, rounded to the nearest 100 by the workflow.
+Goals are configurable. For example, this sets a one-time import's goals to
+12,000 steps, 600 kcal, and 10 km (subsequent pings preserve them):
+
+```bash
+python3 scripts/life-sync/update_health.py \
+  --import-health-export ~/Downloads/export.zip \
+  --goal-steps 12000 \
+  --goal-active-energy-kcal 600 \
+  --goal-distance-km 10
+```
+
+For ongoing updates, update the existing **Life Steps Ping** Shortcut using the
+three-metric checklist below (rename it **Life Fitness Ping** if desired).
+Replace `REPLACE_WITH_GITHUB_TOKEN` in its Authorization header with the
+repository-scoped token below, then run it once and allow access to all three
+Health types. Raw Health samples never leave the iPhone. The Shortcut sends
+only today's sums; the workflow rounds them before publication.
 
 **Create a fine-grained PAT** (GitHub → Settings → Developer settings →
 Fine-grained tokens):
@@ -244,17 +263,23 @@ Fine-grained tokens):
   `repository_dispatch`).
 - Short expiry is fine; regenerate and paste into the Shortcut when it expires.
 
-**Build the Shortcut** (iOS Shortcuts app):
+**Build/update the Shortcut** (iOS Shortcuts app):
 
-1. **Find Health Samples**: Type `Steps`, Start Date `is today`. (If your iOS
-   version offers the simpler "Get Health Sample" / "Find Health Samples"
-   action, pick Step Count and today.)
-2. **Calculate Statistics**: Sum of the samples. (If no samples exist, set
-   the result to 0 with an If / Otherwise.)
-3. **Format Date**: Current Date, Date Format `ISO 8601` (or Custom
-   `yyyy-MM-dd`), include time off → gives `YYYY-MM-DD`.
-4. *(Optional but recommended)* **Get Contents of URL** to test, or go
-   straight to the dispatch action:
+1. **Find Health Samples — Steps**: Type `Step Count`, Start Date `is today`.
+   Add **Calculate Statistics → Sum** of those samples. Name the result
+   `Steps total`.
+2. **Find Health Samples — Active Energy**: Type `Active Energy`, Start Date
+   `is today`. Add **Calculate Statistics → Sum** and name it `Energy total`.
+   Use kilocalories when sending it below.
+3. **Find Health Samples — Distance**: Type `Walking + Running Distance`,
+   Start Date `is today`. Add **Calculate Statistics → Sum** and name it
+   `Distance total`. Use kilometres when sending it below.
+4. For each metric, handle **no samples** honestly: omit that JSON field rather
+   than substituting a plausible value. A real zero total may be sent as zero.
+   Steps-only payloads remain supported during the transition.
+5. **Format Date**: Current Date, Date Format Custom `yyyy-MM-dd`, include time
+   off → gives `YYYY-MM-DD`.
+6. **Get Contents of URL**:
    - URL:
      `https://api.github.com/repos/sambharia/sambharia.com/dispatches`
    - Method: **POST**
@@ -262,40 +287,47 @@ Fine-grained tokens):
      - `Authorization: Bearer <your fine-grained PAT>`
      - `Accept: application/vnd.github+json`
      - `Content-Type: application/json`
-   - Request Body: **JSON**:
+   - Request Body: **JSON**. Use the three sum variables and formatted date,
+     not the literal example values below:
 
      ```json
      {
        "event_type": "life-health",
        "client_payload": {
-         "date": "2026-12-19",
-         "steps": 10482
+         "date": "YYYY-MM-DD",
+         "steps": 10482,
+         "active_energy_kcal": 496,
+         "distance_km": 7.84
        }
      }
      ```
 
-     In Shortcuts, use the magic variables for the formatted date and the
-     summed steps inside the JSON fields.
-5. Name it (e.g. "Life Steps Ping"). Test it once manually: the GitHub
-   Actions tab should show a workflow run called `repository_dispatch`, commit
-   `Update steps snapshot`, then build/deploy. `_data/life/steps.json` flips
-   to `"sample": false` with the rounded value.
-6. **Automation**: Shortcuts → Automation → **New Automation** → Time of Day
+7. Test it once manually: the GitHub Actions tab should show a
+   `repository_dispatch` run, commit `Update Fitness snapshot`, then
+   build/deploy. `_data/life/fitness.json` contains the rounded values with
+   `"sample": false`.
+8. **Automation**: Shortcuts → Automation → **New Automation** → Time of Day
    → e.g. **23:50 daily**, Run Immediately, run the shortcut.
 
 Details:
 
-- `update_health.py` validates steps (`0..200000`, rounded to nearest 100) and
+- `update_health.py` validates steps (`0..200000`, nearest 100), active energy
+  (`0..20000` kcal, nearest 10), distance (`0..500` km, nearest 0.1), and
   `date` (`YYYY-MM-DD`, within the last 14 days; omitted means today in
-  `Asia/Kolkata`). Invalid payloads are ignored with no data change.
-- It keeps up to 60 days of history in `steps.json`, recomputes the current
-  week (Mon–Sun), the day-over-day percentage, and the streak. The first real
-  ping replaces the sample week/hour history.
-- The workflow commits `_data/life/steps.json` with `GITHUB_TOKEN`
+  `Asia/Kolkata`). Any invalid supplied metric rejects the whole payload with
+  no data change.
+- At least one metric is required. Partial pings preserve previously recorded
+  values for that day; omitted metrics are never fabricated. A new day with no
+  Steps value does not inherit yesterday's Steps.
+- The snapshot keeps up to 60 recorded dates, today's available totals,
+  configurable goals, the current week (Mon–Sun), day-over-day Steps change,
+  and consecutive nonzero Steps streak. The first real ping replaces sample
+  history.
+- The workflow commits only `_data/life/fitness.json` with `GITHUB_TOKEN`
   (`contents: write`) and pushes before building. `GITHUB_TOKEN` pushes do
   not retrigger workflows, so there is no loop.
-- A daily PAT expiry or missing Shortcut run simply leaves the previous
-  snapshot in place.
+- A daily PAT expiry, missing metric, or missing Shortcut run leaves the last
+  valid snapshot in place.
 
 ### Shipping (nothing to set up)
 
@@ -381,9 +413,10 @@ sync with `--push`.
 - **`git push` failed**: the Mac's git credentials don't allow pushing;
   check `git -C <repo> push` manually (installer's agent uses your normal git
   credential helper).
-- **Steps workflow ignored my ping**: check the payload JSON matches
-  `event_type: life-health`, steps is a number, and the PAT has Contents:
-  read/write on the repo; look at the workflow run's "Ingest health ping" log.
+- **Fitness workflow ignored my ping**: check the payload JSON matches
+  `event_type: life-health`, every supplied metric is numeric and in range,
+  and the PAT has Contents: read/write on the repo; look at the workflow run's
+  "Ingest health ping" log.
 - **Tests**: `python3 -m unittest discover -s scripts/life-sync -p 'test_*.py'`
   (stdlib only; no network or secrets needed).
 
@@ -391,8 +424,9 @@ sync with `--push`.
 
 ## 7. Privacy notes
 
-- The repo publishes only aggregated/rounded values: rounded steps (nearest
-  100) and a 60-day date history, workout volume/PRs/last workout, book title
+- The repo publishes only aggregated/rounded values: Steps (nearest 100),
+  Active Energy (nearest 10 kcal), Walking/Running Distance (nearest 0.1 km),
+  and up to 60 daily dates, workout volume/PRs/last workout, book title
   and progress, current/recent tracks, X post-level aggregate metrics and one
   public top-post snippet, site pageview totals/top path, manual city-level
   Location label and visited countries. Location never includes an exact

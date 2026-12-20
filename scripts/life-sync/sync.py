@@ -12,7 +12,7 @@ Sources handled here:
   * X         - x.com Premium analytics GraphQL replay (optional).
   * Site      - sambharia.com GA4 Data API via a service account (optional).
 
-Steps come from an iPhone Shortcut via GitHub repository_dispatch
+Fitness comes from an iPhone Shortcut via GitHub repository_dispatch
 (scripts/life-sync/update_health.py); Location is manual and city-level only.
 Shipping uses public GitHub events plus a public contribution graph cached once
 per day.

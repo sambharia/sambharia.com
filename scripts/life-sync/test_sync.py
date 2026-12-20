@@ -530,12 +530,142 @@ class HealthTests(unittest.TestCase):
         self.assertEqual(update_health.round_steps(10450), 10500)
         self.assertEqual(update_health.round_steps(10449), 10400)
         self.assertEqual(update_health.round_steps(8), 0)
+        self.assertEqual(update_health.round_active_energy(496), 500)
+        self.assertEqual(update_health.round_active_energy(494), 490)
+        self.assertEqual(update_health.round_active_energy(4), 0)
+        self.assertEqual(update_health.round_distance(7.84), 7.8)
+        self.assertEqual(update_health.round_distance(7.85), 7.9)
+        self.assertEqual(update_health.round_distance(7.85 + 0.001), 7.9)
+
+    def test_three_metric_ping_rounds_merges_and_sets_default_goals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            changed, _ = update_health.apply_health_payload(
+                {
+                    "date": "2026-12-19",
+                    "steps": 10482,
+                    "active_energy_kcal": 496,
+                    "distance_km": 7.84,
+                },
+                data_dir,
+                NOW,
+                TZ,
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertFalse(saved["sample"])
+            self.assertEqual(saved["today"], 10500)
+            self.assertEqual(saved["today_active_energy_kcal"], 500)
+            self.assertEqual(saved["today_distance_km"], 7.8)
+            self.assertEqual(saved["goals"], {
+                "steps": 10000,
+                "active_energy_kcal": 500,
+                "distance_km": 8.0,
+            })
+            self.assertEqual(saved["history"], {"2026-12-19": 10500})
+            self.assertEqual(saved["active_energy_history"], {"2026-12-19": 500})
+            self.assertEqual(saved["distance_history"], {"2026-12-19": 7.8})
+            self.assertEqual(saved["week"][5]["value"], 10500)
+            self.assertEqual(saved["week"][5]["active_energy_kcal"], 500)
+            self.assertEqual(saved["week"][5]["distance_km"], 7.8)
+            self.assertEqual(saved["week_peaks"], {
+                "steps": 10500,
+                "active_energy_kcal": 500,
+                "distance_km": 7.8,
+            })
+            self.assertEqual(saved["goal_progress_pct"], {
+                "steps": 100,
+                "active_energy_kcal": 100,
+                "distance_km": 98,
+            })
+
+    def test_goal_progress_caps_at_ring_completion(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {"steps": 20000, "active_energy_kcal": 1000, "distance_km": 16},
+                data_dir,
+                NOW,
+                TZ,
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["goal_progress_pct"], {
+                "steps": 100,
+                "active_energy_kcal": 100,
+                "distance_km": 100,
+            })
+
+    def test_steps_only_ping_does_not_fabricate_other_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {"date": "2026-12-19", "steps": 5200}, data_dir, NOW, TZ
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["today"], 5200)
+            self.assertNotIn("today_active_energy_kcal", saved)
+            self.assertNotIn("today_distance_km", saved)
+            self.assertEqual(saved["active_energy_history"], {})
+            self.assertEqual(saved["distance_history"], {})
+            self.assertNotIn("active_energy_kcal", saved["week"][5])
+            self.assertNotIn("distance_km", saved["week"][5])
+            self.assertEqual(saved["week_peaks"], {
+                "steps": 5200,
+                "active_energy_kcal": 1,
+                "distance_km": 1,
+            })
+            self.assertNotIn("active_energy_kcal", saved["goal_progress_pct"])
+            self.assertNotIn("distance_km", saved["goal_progress_pct"])
+
+    def test_partial_ping_preserves_previously_recorded_metrics(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {
+                    "date": "2026-12-19",
+                    "steps": 8000,
+                    "active_energy_kcal": 320,
+                    "distance_km": 5.6,
+                },
+                data_dir,
+                NOW,
+                TZ,
+            )
+            changed, _ = update_health.apply_health_payload(
+                {"date": "2026-12-19", "steps": 8600}, data_dir, NOW, TZ
+            )
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["today"], 8600)
+            self.assertEqual(saved["today_active_energy_kcal"], 320)
+            self.assertEqual(saved["today_distance_km"], 5.6)
+            self.assertEqual(saved["active_energy_history"], {"2026-12-19": 320})
+
+    def test_goals_are_configurable_and_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            update_health.apply_health_payload(
+                {"steps": 5000},
+                data_dir,
+                NOW,
+                TZ,
+                goals={"steps": 12000, "active_energy_kcal": 600, "distance_km": 10},
+            )
+            update_health.apply_health_payload(
+                {"steps": 6000}, data_dir, NOW, TZ
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["goals"], {
+                "steps": 12000,
+                "active_energy_kcal": 600,
+                "distance_km": 10.0,
+            })
 
     def test_first_real_ping_replaces_sample_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
-            steps_path = data_dir / "steps.json"
-            steps_path.write_text(
+            fitness_path = data_dir / "fitness.json"
+            fitness_path.write_text(
                 json.dumps(
                     {
                         "sample": True,
@@ -552,7 +682,7 @@ class HealthTests(unittest.TestCase):
                 {"steps": 10482, "date": "2026-12-19"}, data_dir, NOW, TZ
             )
             self.assertTrue(changed)
-            saved = json.loads(steps_path.read_text(encoding="utf-8"))
+            saved = json.loads(fitness_path.read_text(encoding="utf-8"))
             self.assertFalse(saved["sample"])
             self.assertEqual(saved["today"], 10500)
             self.assertEqual(saved["history"], {"2026-12-19": 10500})
@@ -560,8 +690,13 @@ class HealthTests(unittest.TestCase):
             self.assertEqual(saved["vs_yesterday_pct"], 0)
             self.assertEqual(saved["today_index"], 5)
             self.assertEqual([d["value"] for d in saved["week"]], [0, 0, 0, 0, 0, 10500, 0])
-            self.assertNotIn("goal", saved)
-            self.assertNotIn("distance_km", saved)
+            self.assertEqual(saved["goals"], {
+                "steps": 10000,
+                "active_energy_kcal": 500,
+                "distance_km": 8.0,
+            })
+            self.assertNotIn("today_active_energy_kcal", saved)
+            self.assertNotIn("today_distance_km", saved)
             self.assertEqual(saved["updated_at"], "2026-12-19T18:30:00+05:30")
 
             # Same ping again is a no-op.
@@ -581,7 +716,7 @@ class HealthTests(unittest.TestCase):
                 {"steps": 9000, "date": "2026-12-20"}, data_dir, nxt, TZ
             )
             self.assertTrue(changed)
-            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["today"], 9000)
             self.assertEqual(saved["vs_yesterday_pct"], -14)
             self.assertEqual(saved["streak_days"], 2)
@@ -596,13 +731,13 @@ class HealthTests(unittest.TestCase):
             now = datetime(2026, 12, 19, 20, 0, tzinfo=timezone.utc)
             changed, _ = update_health.apply_health_payload({"steps": 500}, data_dir, now, TZ)
             self.assertTrue(changed)
-            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["history"], {"2026-12-20": 500})
 
     def test_invalid_payloads_do_not_touch_data(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp)
-            path = data_dir / "steps.json"
+            path = data_dir / "fitness.json"
             path.write_text('{"sample": true, "today": 1}\n', encoding="utf-8")
             before = path.read_bytes()
             bad_payloads = [
@@ -614,6 +749,13 @@ class HealthTests(unittest.TestCase):
                 {"steps": True},
                 {"steps": "abc"},
                 {"steps": float("nan")},
+                {"active_energy_kcal": -1},
+                {"active_energy_kcal": 20001},
+                {"distance_km": -0.1},
+                {"distance_km": 501},
+                {"distance_km": "walked"},
+                {"steps": 100, "active_energy_kcal": -5},
+                {"steps": 100, "distance_km": 999},
                 {"steps": 100, "date": "2026/12/19"},
                 {"steps": 100, "date": "2026-02-30"},
                 {"steps": 100, "date": "2027-01-01"},
@@ -631,17 +773,24 @@ class HealthTests(unittest.TestCase):
             start = datetime(2026, 10, 1, 12, 0, tzinfo=TZ)
             for i in range(61):
                 update_health.apply_health_payload(
-                    {"steps": 1000 + i * 100, "date": (start + timedelta(days=i)).date().isoformat()},
+                    {
+                        "steps": 1000 + i * 100,
+                        "active_energy_kcal": 200 + i * 10,
+                        "distance_km": 1.0 + i / 10,
+                        "date": (start + timedelta(days=i)).date().isoformat(),
+                    },
                     data_dir,
                     start + timedelta(days=i),
                     TZ,
                 )
-            saved = json.loads((data_dir / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(len(saved["history"]), 60)
+            self.assertEqual(len(saved["active_energy_history"]), 60)
+            self.assertEqual(len(saved["distance_history"]), 60)
             self.assertEqual(min(saved["history"]), "2026-10-02")
             self.assertEqual(max(saved["history"]), "2026-11-30")
 
-    def test_health_export_backfills_only_rounded_daily_steps(self):
+    def test_health_export_backfills_three_rounded_metrics(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             archive = Path(tmp) / "export.zip"
@@ -652,6 +801,18 @@ class HealthTests(unittest.TestCase):
  sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="249" />
 <Record type="HKQuantityTypeIdentifierStepCount"
  sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="300" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ sourceName="Test Phone" startDate="2023-08-03 10:00:00 +0530" value="50.2" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="211.4" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="250.3" />
+<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km"
+ sourceName="Test Phone" startDate="2023-08-03 10:00:00 +0530" value="0.4" />
+<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km"
+ sourceName="Test Phone" startDate="2026-12-19 10:00:00 +0530" value="0.7" />
+<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km"
+ sourceName="Test Phone" startDate="2026-12-19 11:00:00 +0530" value="0.75" />
 <Record type="HKQuantityTypeIdentifierHeartRate"
  startDate="2026-12-19 11:00:00 +0530" value="999" />
 </HealthData>"""
@@ -660,42 +821,129 @@ class HealthTests(unittest.TestCase):
             changed, message = update_health.import_health_export(archive, data_dir, NOW, TZ)
             self.assertTrue(changed)
             self.assertIn("2 rounded daily", message)
-            saved = json.loads((data_dir / "steps.json").read_text())
+            saved_text = (data_dir / "fitness.json").read_text()
+            saved = json.loads(saved_text)
             self.assertEqual(saved["history"], {"2023-08-03": 100, "2026-12-19": 500})
+            self.assertEqual(saved["active_energy_history"], {
+                "2023-08-03": 50,
+                "2026-12-19": 460,
+            })
+            self.assertEqual(saved["distance_history"], {
+                "2023-08-03": 0.4,
+                "2026-12-19": 1.5,
+            })
             self.assertEqual(saved["today"], 500)
-            self.assertNotIn("sourceName", (data_dir / "steps.json").read_text())
-            self.assertNotIn("HeartRate", (data_dir / "steps.json").read_text())
+            self.assertEqual(saved["today_active_energy_kcal"], 460)
+            self.assertEqual(saved["today_distance_km"], 1.5)
+            for raw in ["sourceName", "Test Phone", "HeartRate", "HKQuantityType"]:
+                self.assertNotIn(raw, saved_text)
+
+    def test_health_export_missing_metric_fails_closed(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp) / "data"
+            data_dir.mkdir()
+            path = data_dir / "fitness.json"
+            path.write_text('{"sample": false, "today": 1000}')
+            archive = Path(tmp) / "export.zip"
+            xml = """<HealthData>
+<Record type="HKQuantityTypeIdentifierStepCount"
+ startDate="2026-12-19 10:00:00 +0530" value="1000" />
+<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal"
+ startDate="2026-12-19 10:00:00 +0530" value="300" />
+</HealthData>"""
+            with zipfile.ZipFile(archive, "w") as z:
+                z.writestr("apple_health_export/export.xml", xml)
+            with self.assertRaisesRegex(ValueError, "missing valid records for distance"):
+                update_health.import_health_export(archive, data_dir, NOW, TZ)
+            self.assertEqual(path.read_text(), '{"sample": false, "today": 1000}')
 
     def test_health_export_retains_latest_60_recorded_days(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             archive = Path(tmp) / "export.zip"
-            rows = [
-                f'<Record type="HKQuantityTypeIdentifierStepCount" '
-                f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1000 + day * 100}" />'
-                for day in range(1, 32)
-            ]
+            rows = []
+            for day in range(1, 32):
+                rows.append(
+                    f'<Record type="HKQuantityTypeIdentifierStepCount" '
+                    f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1000 + day * 100}" />'
+                )
+                rows.append(
+                    f'<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal" '
+                    f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{200 + day}" />'
+                )
+                rows.append(
+                    f'<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km" '
+                    f'startDate="2026-10-{day:02d} 10:00:00 +0530" value="{1 + day / 10}" />'
+                )
+            rows.extend(
+                [
+                    '<Record type="HKQuantityTypeIdentifierStepCount" '
+                    'startDate="2026-12-01 10:00:00 +0530" value="3000" />',
+                    '<Record type="HKQuantityTypeIdentifierActiveEnergyBurned" unit="kcal" '
+                    'startDate="2026-12-01 10:00:00 +0530" value="320" />',
+                    '<Record type="HKQuantityTypeIdentifierDistanceWalkingRunning" unit="km" '
+                    'startDate="2026-12-01 10:00:00 +0530" value="2.4" />',
+                ]
+            )
             xml = "<HealthData>" + "".join(rows) + "</HealthData>"
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("apple_health_export/export.xml", xml)
             changed, _ = update_health.import_health_export(archive, data_dir, NOW, TZ)
             self.assertTrue(changed)
-            saved = json.loads((data_dir / "steps.json").read_text())
-            self.assertEqual(len(saved["history"]), 31)
+            saved = json.loads((data_dir / "fitness.json").read_text())
+            self.assertEqual(len(saved["history"]), 32)
+            self.assertEqual(len(saved["active_energy_history"]), 32)
+            self.assertEqual(len(saved["distance_history"]), 32)
             self.assertEqual(min(saved["history"]), "2026-10-01")
-            self.assertEqual(max(saved["history"]), "2026-10-31")
+            self.assertEqual(max(saved["history"]), "2026-12-01")
             self.assertTrue(all(value % 100 == 0 for value in saved["history"].values()))
+            self.assertTrue(all(value % 10 == 0 for value in saved["active_energy_history"].values()))
+            self.assertTrue(all(
+                round(value * 10, 6) == int(round(value * 10))
+                for value in saved["distance_history"].values()
+            ))
+
+    def test_history_prunes_across_all_metric_dates(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            start = datetime(2026, 10, 1, 12, 0, tzinfo=TZ)
+            # 60 days of steps, then an energy-only day pushes the oldest out.
+            for i in range(60):
+                update_health.apply_health_payload(
+                    {
+                        "steps": 1000 + i * 100,
+                        "date": (start + timedelta(days=i)).date().isoformat(),
+                    },
+                    data_dir,
+                    start + timedelta(days=i),
+                    TZ,
+                )
+            update_health.apply_health_payload(
+                {
+                    "active_energy_kcal": 300,
+                    "date": (start + timedelta(days=60)).date().isoformat(),
+                },
+                data_dir,
+                start + timedelta(days=60),
+                TZ,
+            )
+            saved = json.loads((data_dir / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(len(saved["history"]), 59)
+            self.assertEqual(min(saved["history"]), "2026-10-02")
+            self.assertEqual(saved["active_energy_history"], {"2026-11-30": 300})
+            self.assertEqual(saved["week"][0]["active_energy_kcal"], 300)
+            self.assertNotIn("today", saved)
 
     def test_invalid_health_export_does_not_touch_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             data_dir = Path(tmp) / "data"
             data_dir.mkdir()
-            path = data_dir / "steps.json"
+            path = data_dir / "fitness.json"
             path.write_text('{"sample": true, "today": 0}')
             archive = Path(tmp) / "empty.zip"
             with zipfile.ZipFile(archive, "w") as z:
                 z.writestr("apple_health_export/export.xml", "<HealthData />")
-            with self.assertRaisesRegex(ValueError, "no valid step records"):
+            with self.assertRaisesRegex(ValueError, "missing valid records"):
                 update_health.import_health_export(archive, data_dir, NOW, TZ)
             self.assertEqual(path.read_text(), '{"sample": true, "today": 0}')
 
@@ -708,8 +956,39 @@ class HealthTests(unittest.TestCase):
                 update_health.main(["--payload", '{"steps": 1234}', "--data-dir", tmp, "--now", "2026-12-19T18:30:00+05:30"]),
                 0,
             )
-            saved = json.loads((Path(tmp) / "steps.json").read_text(encoding="utf-8"))
+            saved = json.loads((Path(tmp) / "fitness.json").read_text(encoding="utf-8"))
             self.assertEqual(saved["today"], 1200)
+
+    def test_cli_goal_flags_configure_fitness_goals(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(
+                update_health.main(
+                    [
+                        "--payload",
+                        '{"steps": 1234, "active_energy_kcal": 321, "distance_km": 4.2}',
+                        "--data-dir",
+                        tmp,
+                        "--now",
+                        "2026-12-19T18:30:00+05:30",
+                        "--goal-steps",
+                        "12000",
+                        "--goal-active-energy-kcal",
+                        "600",
+                        "--goal-distance-km",
+                        "10",
+                    ]
+                ),
+                0,
+            )
+            saved = json.loads((Path(tmp) / "fitness.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved["goals"], {
+                "steps": 12000,
+                "active_energy_kcal": 600,
+                "distance_km": 10.0,
+            })
+            self.assertEqual(saved["today"], 1200)
+            self.assertEqual(saved["today_active_energy_kcal"], 320)
+            self.assertEqual(saved["today_distance_km"], 4.2)
 
 
 class SaveHeadersTests(unittest.TestCase):
@@ -2144,16 +2423,19 @@ class RepoIntegrationTests(unittest.TestCase):
             "repository_dispatch:",
             "types: [life-health]",
             "update_health.py",
-            "_data/life/steps.json",
+            "_data/life/fitness.json",
             "contents: write",
             "git push",
+            "active_energy_kcal",
+            "distance_km",
         ]:
             self.assertIn(needle, text)
+        self.assertNotIn("_data/life/steps.json", text)
 
     def test_life_page_has_cards_and_requested_removals(self):
         text = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
         for cls in [
-            "tile--steps",
+            "tile--fitness",
             "tile--music",
             "tile--lifting",
             "tile--reading",
@@ -2165,6 +2447,7 @@ class RepoIntegrationTests(unittest.TestCase):
             self.assertIn(cls, text)
         self.assertNotIn("tile--places", text)
         self.assertNotIn("life.places", text)
+        self.assertNotIn("tile--steps", text)
         for removed in [
             "life-kicker",
             "life-lede",
@@ -2285,10 +2568,42 @@ class RepoIntegrationTests(unittest.TestCase):
             ]:
                 self.assertNotIn(banned, lowered, f"{banned} found in {path}")
 
+    def test_fitness_tile_has_three_accessible_rings_goals_and_week(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        article = re.search(
+            r'<article class="tile tile--fitness.*?</article>', page, re.DOTALL
+        ).group(0)
+        for needle in [
+            'role="img"',
+            "aria-label=",
+            "fitness-ring--steps",
+            "fitness-ring--active-energy",
+            "fitness-ring--distance",
+            "life.fitness.goals.steps",
+            "life.fitness.goals.active_energy_kcal",
+            "life.fitness.goals.distance_km",
+            "life.fitness.today",
+            "life.fitness.today_active_energy_kcal",
+            "life.fitness.today_distance_km",
+            "life.fitness.active_energy_history",
+            "life.fitness.distance_history",
+            'data-format="number"',
+            "Steps",
+            "Active Energy",
+            "Distance",
+            "streak_days",
+            "week",
+            "Not connected",
+        ]:
+            self.assertIn(needle, article)
+        self.assertIn("Walking/Running Distance", article)
+        self.assertIn("tile--fitness", (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8"))
+        self.assertIn("fitness-ring", (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8"))
+
     def test_public_data_files_are_aggregated_and_not_samples_only(self):
         data_dir = self.ROOT / "_data/life"
         for name in [
-            "steps.json",
+            "fitness.json",
             "music.json",
             "lifting.json",
             "reading.json",
@@ -2307,15 +2622,52 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertEqual(sum(d["views"] for d in x["daily"]), x["impressions"])
         self.assertEqual(len(site["daily"]), 0 if site["sample"] else 28)
         self.assertEqual(sum(d["views"] for d in site["daily"]), site["pageviews"])
-        for name in ("steps", "site"):
+        for name in ("fitness", "site"):
             payload = json.loads((data_dir / (name + ".json")).read_text())
             if payload["sample"]:
                 self.assertFalse(payload["daily"] if name == "site" else payload["week"])
-                self.assertEqual(payload["pageviews"] if name == "site" else payload["today"], 0)
+                self.assertEqual(payload["pageviews"] if name == "site" else payload.get("today", 0), 0)
+
+    def test_fitness_snapshot_is_real_rounded_three_metric_history(self):
+        data_dir = self.ROOT / "_data/life"
+        self.assertFalse((data_dir / "steps.json").exists())
+        path = data_dir / "fitness.json"
+        text = path.read_text(encoding="utf-8")
+        payload = json.loads(text)
+        self.assertFalse(payload["sample"])
+        self.assertEqual(payload["goals"], {
+            "steps": 10000,
+            "active_energy_kcal": 500,
+            "distance_km": 8.0,
+        })
+        for key in ["history", "active_energy_history", "distance_history"]:
+            history = payload[key]
+            self.assertGreater(len(history), 0, key)
+            self.assertLessEqual(len(history), 60, key)
+            for day, value in history.items():
+                self.assertRegex(day, r"^\d{4}-\d{2}-\d{2}$")
+                self.assertIsInstance(value, (int, float))
+        self.assertTrue(all(v % 100 == 0 for v in payload["history"].values()))
+        self.assertTrue(all(v % 10 == 0 for v in payload["active_energy_history"].values()))
+        self.assertTrue(all(
+            round(v * 10, 6) == int(round(v * 10))
+            for v in payload["distance_history"].values()
+        ))
+        self.assertEqual(len(payload["week"]), 7)
+        latest = max(payload["history"])
+        self.assertEqual(payload["today"], payload["history"][latest])
+        self.assertEqual(payload["today_date"], latest)
+        if latest in payload["active_energy_history"]:
+            self.assertEqual(
+                payload["today_active_energy_kcal"],
+                payload["active_energy_history"][latest],
+            )
+        for leaked in ["sourceName", "sourceVersion", "device", "HKQuantity", "export.zip", "Downloads"]:
+            self.assertNotIn(leaked, text)
 
     def test_sample_metrics_cannot_render_as_real_data(self):
         page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
-        for card in ("steps", "site"):
+        for card in ("fitness", "site"):
             article = re.search(
                 r'<article class="tile tile--' + card + r'.*?</article>',
                 page,
