@@ -524,6 +524,190 @@ class LiftingTests(unittest.TestCase):
             self.assertEqual(list(Path(tmp).iterdir()), [path])
 
 
+class WeatherTests(unittest.TestCase):
+    def test_missing_config_fails_soft_without_fetching_or_rewriting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "weather.json"
+            path.write_text('{"sample": true, "temperature_c": null}\n', encoding="utf-8")
+            before = path.read_bytes()
+
+            def unexpected(*args, **kwargs):
+                self.fail("Weather must not fetch without private configuration")
+
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                changed = sync.sync_weather({}, data_dir, NOW, opener=unexpected)
+
+            self.assertFalse(changed)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue(any("not configured" in message for message in logs.output))
+            incomplete = {"weather": {"latitude": 1, "longitude": 2}}
+            with self.assertLogs("life-sync", level="INFO"):
+                self.assertFalse(sync.sync_weather(
+                    incomplete, data_dir, NOW, opener=unexpected
+                ))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_injected_response_writes_rounded_public_snapshot(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            requests = []
+
+            def opener(request, timeout=30):
+                requests.append(request)
+                return io.BytesIO(json.dumps({
+                    "latitude": 12.345678,
+                    "longitude": 77.123456,
+                    "timezone": "Asia/Kolkata",
+                    "current": {
+                        "time": "2026-12-19T18:00",
+                        "temperature_2m": 26.66,
+                        "apparent_temperature": 28.42,
+                        "relative_humidity_2m": 66.6,
+                        "precipitation": 0.04,
+                        "weather_code": 3,
+                        "is_day": 1,
+                        "wind_speed_10m": 11.76,
+                    },
+                }).encode("utf-8"))
+
+            config = {"weather": {
+                "city_label": "Private city label",
+                "latitude": 12.345678,
+                "longitude": 77.123456,
+            }}
+            changed = sync.sync_weather(config, data_dir, NOW, opener=opener)
+
+            self.assertTrue(changed)
+            saved = json.loads((data_dir / "weather.json").read_text(encoding="utf-8"))
+            self.assertEqual(saved, {
+                "sample": False,
+                "source": "open_meteo",
+                "temperature_c": 27,
+                "feels_like_c": 28,
+                "humidity_pct": 67,
+                "precipitation_mm": 0.0,
+                "wind_kph": 12,
+                "weather_code": 3,
+                "condition": "Overcast",
+                "is_day": True,
+                "observed_at": "2026-12-19T18:00+05:30",
+                "updated_at": "2026-12-19T18:30:00+05:30",
+            })
+            serialized = json.dumps(saved)
+            for private_value in ["12.345678", "77.123456", "Private city label"]:
+                self.assertNotIn(private_value, serialized)
+
+            self.assertEqual(len(requests), 1)
+            parts = urllib.parse.urlsplit(requests[0].full_url)
+            self.assertEqual(parts.scheme, "https")
+            self.assertEqual(parts.netloc, "api.open-meteo.com")
+            self.assertEqual(parts.path, "/v1/forecast")
+            query = urllib.parse.parse_qs(parts.query)
+            self.assertEqual(query["latitude"], ["12.345678"])
+            self.assertEqual(query["longitude"], ["77.123456"])
+            self.assertEqual(query["temperature_unit"], ["celsius"])
+            self.assertEqual(query["wind_speed_unit"], ["kmh"])
+
+    def test_error_keeps_last_good_snapshot_and_does_not_log_private_config(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "weather.json"
+            last_good = {
+                "sample": False,
+                "temperature_c": 24,
+                "condition": "Light rain",
+                "updated_at": "2026-12-19T17:30:00+05:30",
+            }
+            path.write_text(json.dumps(last_good) + "\n", encoding="utf-8")
+            before = path.read_bytes()
+            config = {"weather": {
+                "city_label": "Private city label",
+                "latitude": 12.345678,
+                "longitude": 77.123456,
+            }}
+
+            def failing_opener(request, timeout=30):
+                raise urllib.error.URLError("private details must not be logged")
+
+            with self.assertLogs("life-sync", level="WARNING") as logs:
+                changed = sync.sync_weather(config, data_dir, NOW, opener=failing_opener)
+
+            self.assertFalse(changed)
+            self.assertEqual(path.read_bytes(), before)
+            log_text = "\n".join(logs.output)
+            self.assertIn("keeping last snapshot", log_text)
+            for private_value in [
+                "12.345678",
+                "77.123456",
+                "Private city label",
+                "private details must not be logged",
+            ]:
+                self.assertNotIn(private_value, log_text)
+
+            with self.assertLogs("life-sync", level="WARNING"):
+                self.assertFalse(sync.sync_weather(
+                    config,
+                    data_dir,
+                    NOW,
+                    opener=lambda request, timeout=30: io.BytesIO(b"{}"),
+                ))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_fresh_snapshot_is_cached_for_one_hour_and_force_can_refetch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            data_dir = Path(tmp)
+            path = data_dir / "weather.json"
+            path.write_text(json.dumps({
+                "sample": False,
+                "temperature_c": 25,
+                "updated_at": NOW.isoformat(timespec="seconds"),
+            }), encoding="utf-8")
+            config = {"weather": {
+                "city_label": "Private city label",
+                "latitude": 12.345678,
+                "longitude": 77.123456,
+            }}
+            calls = []
+
+            def opener(request, timeout=30):
+                calls.append(request)
+                return io.BytesIO(json.dumps({
+                    "timezone": "Asia/Kolkata",
+                    "current": {
+                        "time": "2026-12-19T19:00",
+                        "temperature_2m": 24.2,
+                        "apparent_temperature": 25.1,
+                        "relative_humidity_2m": 70,
+                        "precipitation": 0,
+                        "weather_code": 2,
+                        "is_day": 1,
+                        "wind_speed_10m": 8,
+                    },
+                }).encode("utf-8"))
+
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                self.assertFalse(sync.sync_weather(
+                    config, data_dir, NOW + timedelta(minutes=30), opener=opener
+                ))
+            self.assertEqual(calls, [])
+            self.assertTrue(any("hourly cache is fresh" in message for message in logs.output))
+
+            stale = NOW + timedelta(hours=1, seconds=1)
+            self.assertTrue(sync.sync_weather(config, data_dir, stale, opener=opener))
+            self.assertEqual(len(calls), 1)
+
+            # --force-weather bypasses freshness; identical values do not churn a commit.
+            before = path.read_bytes()
+            with self.assertLogs("life-sync", level="INFO") as logs:
+                self.assertFalse(sync.sync_weather(
+                    config, data_dir, stale + timedelta(minutes=5), opener=opener, force=True
+                ))
+            self.assertEqual(len(calls), 2)
+            self.assertEqual(path.read_bytes(), before)
+            self.assertTrue(any("unchanged" in message for message in logs.output))
+
+
 class HealthTests(unittest.TestCase):
     def test_rounding(self):
         self.assertEqual(update_health.round_steps(10482), 10500)
@@ -2082,6 +2266,7 @@ class AutoPublishSafetyTests(unittest.TestCase):
             "--skip-hevy",
             "--skip-site",
             "--skip-x",
+            "--skip-weather",
         ]
         with mock.patch.object(sync, "sync_reading", side_effect=fake_reading):
             rc = sync.main(argv)
@@ -2103,6 +2288,36 @@ class AutoPublishSafetyTests(unittest.TestCase):
         self.assertIn(" M README.md", status)
         self.assertIn("?? notes.txt", status)
 
+    def test_main_auto_push_includes_generated_weather_data(self):
+        work, origin = make_git_repo(self.root)
+        config_dir = self.root / "cfg"
+        config_dir.mkdir()
+        (config_dir / "config.json").write_text(json.dumps({
+            "auto_push": True,
+            "timezone": "Asia/Kolkata",
+            "weather": {"city_label": "Private label", "latitude": 12.0, "longitude": 77.0},
+        }), encoding="utf-8")
+        weather_path = work / "_data/life/weather.json"
+
+        def fake_weather(config, data_dir, now, force=False):
+            (data_dir / "weather.json").write_text(
+                '{"sample": false, "temperature_c": 26, "condition": "Clear sky"}\n',
+                encoding="utf-8",
+            )
+            return True
+
+        argv = [
+            "--repo", str(work), "--config-dir", str(config_dir),
+            "--skip-reading", "--skip-listening", "--skip-shipping",
+            "--skip-hevy", "--skip-site", "--skip-x",
+        ]
+        with mock.patch.object(sync, "sync_weather", side_effect=fake_weather):
+            self.assertEqual(sync.main(argv), 0)
+
+        committed = run_git(work, "show", "--name-only", "--format=", "HEAD").stdout.split()
+        self.assertEqual(committed, ["_data/life/weather.json"])
+        self.assertTrue(weather_path.is_file())
+
     def test_main_refuses_auto_push_when_sync_returns_unrelated_path(self):
         work, origin = make_git_repo(self.root)
         (work / "README.md").write_text("local readme edit\n", encoding="utf-8")
@@ -2123,6 +2338,7 @@ class AutoPublishSafetyTests(unittest.TestCase):
             "--skip-hevy",
             "--skip-site",
             "--skip-x",
+            "--skip-weather",
         ]
         with mock.patch.object(
             sync, "sync_reading", return_value=[work / "README.md"]
@@ -2174,6 +2390,54 @@ class RepoIntegrationTests(unittest.TestCase):
             "LIFE DASHBOARD SAMPLE DATA",
         ]:
             self.assertNotIn(removed, text)
+
+    def test_weather_tile_and_sample_contract_are_private_and_accessible(self):
+        path = self.ROOT / "_data/life/weather.json"
+        self.assertTrue(path.is_file(), "Weather sample snapshot is missing")
+        payload = json.loads(path.read_text(encoding="utf-8"))
+        if payload["sample"]:
+            self.assertIsNone(payload["temperature_c"])
+            self.assertIsNone(payload["condition"])
+            self.assertIsNone(payload["observed_at"])
+        else:
+            self.assertIsInstance(payload["temperature_c"], int)
+            self.assertTrue(payload["condition"])
+            self.assertTrue(payload["observed_at"])
+        self.assertIn("updated_at", payload)
+        self.assertNotIn("city", payload)
+        for key in payload:
+            self.assertNotRegex(key.lower(), r"lat|lon|coord|location|secret|token|key")
+
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        match = re.search(
+            r'<article class="tile tile--weather[^"]*".*?</article>', page, re.DOTALL
+        )
+        self.assertIsNotNone(match, "Weather tile is missing")
+        tile = match.group(0)
+        for needle in [
+            "Weather",
+            "life.location.display",
+            "life.weather.sample",
+            "Not connected",
+            "life.weather.temperature_c",
+            "life.weather.condition",
+            "life.weather.updated_at",
+            'role="img"',
+            "aria-label=",
+            "Open-Meteo",
+        ]:
+            self.assertIn(needle, tile)
+        self.assertLess(tile.index("{% if life.weather.sample %}"), tile.index("{% else %}"))
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = re.search(r"\.tile--weather,\s*\.tile--uses,\s*\.tile--socials,\s*\.tile--blog\s*\{([^}]*)\}", scss)
+        self.assertIsNotNone(desktop)
+        self.assertRegex(desktop.group(1), r"grid-column:\s*span 4")
+        tablet = scss.split("@media (max-width: 1020px)", 1)[1].split(
+            "@media (max-width: 680px)", 1
+        )[0]
+        self.assertRegex(tablet, r"\.tile--weather[\s\S]*?grid-column:\s*span 2")
+        for banned in ["life.weather.city", "latitude", "longitude", "geolocation"]:
+            self.assertNotIn(banned, tile.lower())
 
     def test_location_data_contract_is_city_level(self):
         path = self.ROOT / "_data/life/location.yml"

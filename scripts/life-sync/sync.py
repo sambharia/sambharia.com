@@ -11,6 +11,7 @@ Sources handled here:
   * Lifting   - Hevy web API (optional), or a manual CSV import fallback.
   * X         - x.com Premium analytics GraphQL replay (optional).
   * Site      - sambharia.com GA4 Data API via a service account (optional).
+  * Weather   - Open-Meteo current conditions (no key; private city centre).
 
 Steps come from an iPhone Shortcut via GitHub repository_dispatch
 (scripts/life-sync/update_health.py); Location is manual and city-level only.
@@ -36,6 +37,7 @@ import subprocess
 import sys
 import tempfile
 import urllib.error
+import urllib.parse
 import urllib.request
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -892,6 +894,152 @@ def sync_hevy(
 
 
 # ---------------------------------------------------------------------------
+# Weather - Open-Meteo (private city-centre configuration)
+# ---------------------------------------------------------------------------
+
+
+OPEN_METEO_ENDPOINT = "https://api.open-meteo.com/v1/forecast"
+WEATHER_CURRENT_FIELDS = (
+    "temperature_2m",
+    "apparent_temperature",
+    "relative_humidity_2m",
+    "precipitation",
+    "weather_code",
+    "is_day",
+    "wind_speed_10m",
+)
+WEATHER_CONDITIONS = {
+    0: "Clear sky",
+    1: "Mostly clear",
+    2: "Partly cloudy",
+    3: "Overcast",
+    45: "Foggy",
+    48: "Rime fog",
+    51: "Light drizzle",
+    53: "Drizzle",
+    55: "Heavy drizzle",
+    56: "Freezing drizzle",
+    57: "Freezing drizzle",
+    61: "Light rain",
+    63: "Rain",
+    65: "Heavy rain",
+    66: "Freezing rain",
+    67: "Freezing rain",
+    71: "Light snow",
+    73: "Snow",
+    75: "Heavy snow",
+    77: "Snow grains",
+    80: "Light showers",
+    81: "Rain showers",
+    82: "Heavy showers",
+    85: "Snow showers",
+    86: "Snow showers",
+    95: "Thunderstorm",
+    96: "Thunderstorm with hail",
+    99: "Thunderstorm with hail",
+}
+
+
+def summarize_weather(data: dict, observed_tz) -> dict | None:
+    if not isinstance(data, dict) or not isinstance(data.get("current"), dict):
+        return None
+    current = data["current"]
+    temperature = parse_number(current.get("temperature_2m"))
+    feels_like = parse_number(current.get("apparent_temperature"))
+    humidity = parse_number(current.get("relative_humidity_2m"))
+    precipitation = parse_number(current.get("precipitation"))
+    wind = parse_number(current.get("wind_speed_10m"))
+    if any(value is None for value in (temperature, feels_like, humidity, precipitation, wind)):
+        return None
+    code = parse_number(current.get("weather_code"))
+    code = int(code) if code is not None else -1
+    if code not in WEATHER_CONDITIONS:
+        return None
+    observed_at = str(current.get("time") or "")
+    try:
+        observed_dt = datetime.fromisoformat(observed_at)
+    except ValueError:
+        return None
+    if observed_dt.tzinfo is None:
+        observed_dt = observed_dt.replace(tzinfo=observed_tz)
+    is_day = current.get("is_day")
+    if is_day not in (0, 1):
+        return None
+    return {
+        "sample": False,
+        "source": "open_meteo",
+        "temperature_c": int(round(temperature)),
+        "feels_like_c": int(round(feels_like)),
+        "humidity_pct": int(round(humidity)),
+        "precipitation_mm": round(max(0.0, precipitation), 1),
+        "wind_kph": int(round(wind)),
+        "weather_code": code,
+        "condition": WEATHER_CONDITIONS[code],
+        "is_day": bool(is_day),
+        "observed_at": observed_dt.isoformat(timespec="minutes"),
+    }
+
+
+def sync_weather(
+    config: dict, data_dir: Path, now: datetime, opener=None, force: bool = False
+) -> bool:
+    weather_config = config.get("weather")
+    if not isinstance(weather_config, dict):
+        log.info("Weather: not configured; keeping last snapshot")
+        return False
+    existing = load_json(data_dir / "weather.json")
+    if not force and existing and existing.get("sample") is False:
+        try:
+            updated_at = datetime.fromisoformat(str(existing.get("updated_at") or ""))
+            age = now - updated_at
+            fresh = timedelta(0) <= age < timedelta(hours=1)
+        except (TypeError, ValueError):
+            fresh = False
+        if fresh:
+            log.info("Weather: hourly cache is fresh; skipping")
+            return False
+    latitude = parse_number(weather_config.get("latitude"))
+    longitude = parse_number(weather_config.get("longitude"))
+    city_label = str(weather_config.get("city_label") or "").strip()
+    if not city_label or latitude is None or longitude is None or not (-90 <= latitude <= 90 and -180 <= longitude <= 180):
+        log.info("Weather: not configured with a valid city centre; keeping last snapshot")
+        return False
+    query = urllib.parse.urlencode({
+        "latitude": latitude,
+        "longitude": longitude,
+        "current": ",".join(WEATHER_CURRENT_FIELDS),
+        "timezone": "auto",
+        "temperature_unit": "celsius",
+        "wind_speed_unit": "kmh",
+        "precipitation_unit": "mm",
+    })
+    request = urllib.request.Request(
+        OPEN_METEO_ENDPOINT + "?" + query,
+        headers={"Accept": "application/json", "User-Agent": "sambharia-life-sync/1.0"},
+    )
+    try:
+        open_url = opener or urllib.request.urlopen
+        with open_url(request, timeout=30) as response:
+            data = json.load(response)
+        observed_tz = resolve_tz(data.get("timezone") if isinstance(data, dict) else None)
+        payload = summarize_weather(data, observed_tz)
+        if payload is None:
+            raise ValueError("unexpected current conditions response")
+    except Exception as exc:
+        log.warning(
+            "Weather: fetch failed (%s); keeping last snapshot",
+            type(exc).__name__,
+        )
+        return False
+    changed = write_if_changed(data_dir / "weather.json", payload, now)
+    if changed:
+        log.info("Weather: current conditions updated")
+    else:
+        log.info("Weather: unchanged")
+    return changed
+
+
+# ---------------------------------------------------------------------------
 # Main / git integration
 # ---------------------------------------------------------------------------
 
@@ -1045,6 +1193,7 @@ def main(argv=None) -> int:
     parser.add_argument("--force-hevy", action="store_true")
     parser.add_argument("--force-x", action="store_true")
     parser.add_argument("--force-site", action="store_true")
+    parser.add_argument("--force-weather", action="store_true")
     parser.add_argument("--skip-reading", action="store_true")
     parser.add_argument("--skip-listening", action="store_true")
     parser.add_argument("--skip-shipping", action="store_true")
@@ -1052,6 +1201,7 @@ def main(argv=None) -> int:
     parser.add_argument("--skip-hevy", action="store_true")
     parser.add_argument("--skip-x", action="store_true")
     parser.add_argument("--skip-site", action="store_true")
+    parser.add_argument("--skip-weather", action="store_true")
     parser.add_argument(
         "--import-hevy-csv",
         help="Import a Hevy CSV export instead of calling the Hevy API, then exit",
@@ -1151,6 +1301,10 @@ def main(argv=None) -> int:
             force=args.force_x,
         ):
             changed.append(data_dir / "x.json")
+
+    if not args.skip_weather:
+        if sync_weather(config, data_dir, now, force=args.force_weather):
+            changed.append(data_dir / "weather.json")
 
     push = args.push if args.push is not None else bool(config.get("auto_push", False))
     if changed:

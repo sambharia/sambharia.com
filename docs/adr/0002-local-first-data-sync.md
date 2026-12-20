@@ -35,6 +35,10 @@ Mac, scheduled hourly by a `launchd` agent (`StartInterval: 3600`,
   web API using a copied bearer token. On 401/403 the sync stops immediately,
   keeps the last good snapshot, and logs that re-authentication is needed.
   A CSV importer is kept as a fallback.
+- **Weather** reads current Open-Meteo conditions for a privately configured
+  city centre at most once per hour (`--force-weather` to override). It needs
+  no key or device position. Missing configuration and failures keep the last
+  good snapshot; logs never include configured labels, coordinates, or URLs.
 - **Push** happens only for changed data files. Pushing is opt-in via
   `--push` or `"auto_push": true` in the local config so the work-in-progress
   branch is never pushed accidentally.

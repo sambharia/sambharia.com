@@ -71,6 +71,7 @@ hourly empty commits.
 | Steps | iPhone Shortcut → GitHub `repository_dispatch` | daily (phone) | PAT stored on iPhone only |
 | Shipping | Public GitHub events + contribution graph | live / once/day | none |
 | Location | Manual city label/visited countries + static city-level SVG | manual | none |
+| Weather | Open-Meteo current conditions for the private configured city centre | hourly | none |
 
 Every source is optional. Unconfigured cards retain `"sample": true`, empty
 metrics, and a visible **Not connected** state; placeholder values must never
@@ -330,6 +331,28 @@ repository and pass `--input <geojson>`. The generator writes only the
 self-contained SVG; neither the Jekyll build nor the browser requests map
 data. Keep the visible OpenStreetMap copyright link when using this asset.
 
+### Weather (Open-Meteo, no API key)
+
+Add a `weather` object to the private `~/.config/life-sync/config.json` with
+`city_label`, `latitude`, and `longitude`. Use a published **city centre**, not
+a home, device, street, or neighbourhood position. Restrict the file to mode
+`600`; do not copy these values into the repository, tickets, chat, or logs.
+The local installer preserves this block when it updates the config.
+
+The hourly sync requests current temperature, apparent temperature, humidity,
+precipitation, wind, and weather code from Open-Meteo. No key, cookies, GPS, or
+browser request is used. The public `_data/life/weather.json` contains only
+rounded/current conditions, a weather code, `sample`, source, observation time,
+and sync time. The visible label reuses the city-level Location data; the
+private config label and coordinates are never copied to the snapshot.
+
+A fresh snapshot suppresses repeat requests for one hour. Use
+`--force-weather` to bypass that cache, or `--skip-weather` to leave the tile
+untouched during a manual sync. Missing/invalid config, transport errors, and
+unexpected responses keep the last good snapshot byte-for-byte. Until the
+first real sync, the committed sample has null weather values and displays
+**Not connected**, never fabricated conditions.
+
 ---
 
 ## 4. Running a sync manually
@@ -338,6 +361,9 @@ data. Keep the visible OpenStreetMap copyright link when using this asset.
 # Everything configured, no push:
 python3 scripts/life-sync/sync.py --repo . --no-push
 
+# Force an hourly weather refresh:
+python3 scripts/life-sync/sync.py --repo . --no-push --force-weather
+
 # Force a daily source to refetch today:
 python3 scripts/life-sync/sync.py --repo . --no-push --force-hevy
 python3 scripts/life-sync/sync.py --repo . --no-push --force-x
@@ -345,7 +371,7 @@ python3 scripts/life-sync/sync.py --repo . --no-push --force-site
 python3 scripts/life-sync/sync.py --repo . --no-push --force-shipping
 
 # Skip selected sources:
-python3 scripts/life-sync/sync.py --repo . --no-push --skip-listening --skip-hevy --skip-x --skip-site
+python3 scripts/life-sync/sync.py --repo . --no-push --skip-listening --skip-hevy --skip-x --skip-site --skip-weather
 ```
 
 With `auto_push` in config (or `--push`), changes are committed and pushed
@@ -395,8 +421,10 @@ sync with `--push`.
   100) and a 60-day date history, workout volume/PRs/last workout, book title
   and progress, current/recent tracks, X post-level aggregate metrics and one
   public top-post snippet, site pageview totals/top path, manual city-level
-  Location label and visited countries. Location never includes an exact
-  position, neighbourhood detail, device-derived data, or a live map request.
+  Location label and visited countries, and rounded/current city-level Weather
+  conditions. Location never includes an exact position, neighbourhood detail,
+  device-derived data, or a live map request. Weather never includes the
+  configured city label or coordinates; those remain only in private config.
 - Credentials, cookies, raw Health samples, GA4 service-account keys, and
   browser cURLs are never committed or logged. Helpers never echo secret
   values.
