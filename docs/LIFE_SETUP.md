@@ -172,7 +172,9 @@ also caches the current public track artwork to
 `assets/images/life/listening-art.jpg`; the tile serves that local JPEG first
 and only falls back to the public URL if the asset is missing, so the tile
 never renders a blank cover while the CDN is slow. The cached artwork is a
-sync-owned asset in the same allowlist as the Reading cover.
+sync-owned asset in the same allowlist as the Reading cover. The cache is
+refreshed by comparing the downloaded bytes, so a stale JPEG is replaced even
+if a checkout or merge leaves the local bookkeeping marker behind.
 
 Listening is **public-only**. Do not save YouTube Music cookies or configure
 private-history fallback for this tile; private history is not an approved

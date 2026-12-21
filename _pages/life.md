@@ -38,6 +38,24 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     </div>
   </article>
 
+  <article class="tile tile--photos">
+    <div class="tile-inner tile-inner--media">
+      <header class="tile-head tile-head--overlay">
+        <h2 class="tile-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+          Photos
+        </h2>
+        <a class="tile-chip chip-link" href="{{ '/photos/' | relative_url }}">{{ site.data.photos | size }} photos <span aria-hidden="true">&#8599;</span></a>
+      </header>
+      {% if featured_photo %}
+      <a class="photos-feature" href="{{ '/photos/' | relative_url }}" aria-label="View the photos gallery: {{ featured_photo.caption | escape }}">
+        <img src="{{ featured_photo.src | relative_url }}" alt="{{ featured_photo.alt | escape }}" loading="eager" decoding="async">
+        <span class="photos-feature-caption">{{ featured_photo.caption }}</span>
+      </a>
+      {% endif %}
+    </div>
+  </article>
+
   <article class="tile tile--fitness{% if life.fitness.sample %} tile--unconnected{% endif %}">
     <div class="tile-inner">
       <header class="tile-head">
@@ -142,7 +160,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
         <div class="music-art">
           <div class="vinyl" aria-hidden="true"><span class="vinyl-label"></span></div>
           <button class="album-sleeve music-play{% unless life.music.art_url and life.music.art_url != '' %} album-sleeve--empty{% endunless %}" type="button" data-video-id="{{ life.music.video_id }}" aria-label="Play preview of {{ life.music.title | escape }}" aria-pressed="false" title="Play / pause 30-sec preview">
-            {% if life.music.art_url and life.music.art_url != '' %}<img class="album-cover" src="{{ '/assets/images/life/listening-art.jpg' | relative_url }}" data-art-fallback="{{ life.music.art_url | replace: 'w120-h120', 'w400-h400' }}" alt="Album artwork for {{ life.music.title | escape }}" loading="eager" decoding="async" onerror="if(!this.dataset.retried){this.dataset.retried='1';this.src=this.dataset.artFallback;}else{this.style.display='none';}">{% else %}<span class="album-glyph" aria-hidden="true">&#9835;</span>{% endif %}
+            {% if life.music.art_url and life.music.art_url != '' %}<img class="album-cover" src="{{ '/assets/images/life/listening-art.jpg' | relative_url }}?v={{ site.time | date: '%s' }}" data-art-fallback="{{ life.music.art_url | replace: 'w120-h120', 'w400-h400' }}" alt="Album artwork for {{ life.music.title | escape }}" loading="eager" decoding="async" onerror="if(!this.dataset.retried){this.dataset.retried='1';this.src=this.dataset.artFallback;}else{this.style.display='none';}">{% else %}<span class="album-glyph" aria-hidden="true">&#9835;</span>{% endif %}
             <span class="music-play-icon" aria-hidden="true"><svg class="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"></path></svg><svg class="icon-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM14 5h4v14h-4z"></path></svg></span>
           </button>
         </div>
@@ -265,22 +283,6 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     </div>
   </article>
 
-  <article class="tile tile--photos">
-    <div class="tile-inner tile-inner--media">
-      <header class="tile-head tile-head--overlay">
-        <h2 class="tile-label">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
-          Photos
-        </h2>
-        <a class="tile-chip chip-link" href="{{ '/photos/' | relative_url }}">{{ site.data.photos | size }} photos <span aria-hidden="true">&#8599;</span></a>
-      </header>
-      {% if featured_photo %}
-      <a class="photos-feature" href="{{ '/photos/' | relative_url }}" aria-label="View the photos gallery: {{ featured_photo.caption | escape }}">
-        <img src="{{ featured_photo.src | relative_url }}" alt="{{ featured_photo.alt | escape }}" loading="eager" decoding="async">
-        <span class="photos-feature-caption">{{ featured_photo.caption }}</span>
-      </a>
-      {% endif %}
-    </div>
   </article>
 
 

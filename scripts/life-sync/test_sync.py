@@ -2133,6 +2133,58 @@ class PublicMediaAndGraphTests(unittest.TestCase):
             ))
             self.assertEqual(json.loads((data_dir / "music.json").read_text())["title"], "Song One")
 
+    def test_listening_art_cache_refreshes_stale_bytes_even_with_current_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            target = repo / "assets/images/life/listening-art.jpg"
+            marker = repo / "assets/images/life/.listening-art-source"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"stale-art" * 200)
+            # The marker claims the cached file is current, as can happen when
+            # a merge replaces the JPEG but leaves local sync bookkeeping alone.
+            marker.write_text("https://img/large\n")
+            changed = media_sync.sync_listening_art(
+                {"art_url": "https://img/large"},
+                repo,
+                opener=lambda request, timeout=30: io.BytesIO(b"fresh-art" * 200),
+            )
+            self.assertTrue(changed)
+            self.assertEqual(target.read_bytes(), b"fresh-art" * 200)
+            self.assertEqual(marker.read_text().strip(), "https://img/large")
+
+    def test_listening_art_cache_skips_identical_bytes_and_heals_marker(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            target = repo / "assets/images/life/listening-art.jpg"
+            marker = repo / "assets/images/life/.listening-art-source"
+            target.parent.mkdir(parents=True)
+            data = b"current-art" * 200
+            target.write_bytes(data)
+            changed = media_sync.sync_listening_art(
+                {"art_url": "https://img/large"},
+                repo,
+                opener=lambda request, timeout=30: io.BytesIO(data),
+            )
+            self.assertFalse(changed)
+            self.assertEqual(target.read_bytes(), data)
+            self.assertEqual(marker.read_text().strip(), "https://img/large")
+
+    def test_listening_art_cache_keeps_last_good_file_on_fetch_failure(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            target = repo / "assets/images/life/listening-art.jpg"
+            target.parent.mkdir(parents=True)
+            target.write_bytes(b"last-good" * 200)
+
+            def fail(request, timeout=30):
+                raise urllib.error.URLError("offline")
+
+            changed = media_sync.sync_listening_art(
+                {"art_url": "https://img/large"}, repo, opener=fail
+            )
+            self.assertFalse(changed)
+            self.assertEqual(target.read_bytes(), b"last-good" * 200)
+
     def test_public_profile_empty_fails_closed(self):
         with self.assertRaises(ValueError):
             media_sync.extract_ytmusic_browse("<html>no response</html>")
@@ -2804,11 +2856,11 @@ class RepoIntegrationTests(unittest.TestCase):
             self.assertIn(needle, tile)
         for banned in ["life.places", "life-map.svg", "Places", "geo"]:
             self.assertNotIn(banned, tile)
-        # The map is the large mosaic centrepiece.
+        # The map anchors the left side of the mosaic.
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         desktop = re.search(r"\.tile--location\s*\{([^}]*)\}", scss)
         self.assertIsNotNone(desktop)
-        self.assertRegex(desktop.group(1), r"grid-column:\s*2 / span 2")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*1 / span 2")
         self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 4")
 
     def test_location_map_svg_is_valid_xml_for_browsers(self):
@@ -3138,6 +3190,14 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertIn('"dark"', script)
         self.assertNotIn("prefers-color-scheme", script)
 
+    def test_favicon_uses_home_profile_photo(self):
+        head = (self.ROOT / "_includes/head.html").read_text(encoding="utf-8")
+        self.assertIn('rel="icon" type="image/png"', head)
+        self.assertIn("/images/favicon.png", head)
+        self.assertNotIn("favicon.svg", head)
+        self.assertTrue((self.ROOT / "images/favicon.png").is_file())
+        self.assertTrue((self.ROOT / "images/me.jpg").is_file())
+
     def test_theme_toggle_lives_in_accessible_tile(self):
         page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
         head_block = page[
@@ -3236,6 +3296,9 @@ class RepoIntegrationTests(unittest.TestCase):
             "life.music.album_url",
         ]:
             self.assertIn(retained, page)
+        # The local artwork URL is build-versioned so browsers do not keep an
+        # old JPEG after a sync replaces the same filename.
+        self.assertIn("listening-art.jpg' | relative_url }}?v={{ site.time", page)
 
         js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8").lower()
         for banned in ["last played", "recently played", "now playing"]:
@@ -3570,6 +3633,13 @@ class RepoIntegrationTests(unittest.TestCase):
 
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         self.assertIn(".tile--photos", scss)
+        desktop = re.search(r"\.tile--photos\s*\{([^}]*)\}", scss)
+        self.assertIsNotNone(desktop)
+        # Photos sits immediately after the map in the top row.
+        self.assertRegex(desktop.group(1), r"grid-column:\s*3")
+        self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 4")
+        self.assertLess(page.index('tile--location'), page.index('tile--photos'))
+        self.assertLess(page.index('tile--photos'), page.index('tile--fitness'))
 
 class DomainDocumentationTests(unittest.TestCase):
     ROOT = Path(__file__).resolve().parents[2]

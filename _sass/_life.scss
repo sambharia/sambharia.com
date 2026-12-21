@@ -304,8 +304,8 @@ body.life-body {
 
 // Explicit, even mosaic rows (no dense packing): every band has a straight
 // top and bottom edge, like ana.sh's composed grid. See _pages/life.md order.
-.tile--location { grid-column: 2 / span 2; grid-row: 1 / span 4; }
-.tile--photos { grid-column: 1; grid-row: 1 / span 4; }
+.tile--location { grid-column: 1 / span 2; grid-row: 1 / span 4; }
+.tile--photos { grid-column: 3; grid-row: 1 / span 4; }
 .tile--weather { grid-column: 4; grid-row: 1 / span 2; }
 .tile--fitness { grid-column: 4; grid-row: 3 / span 4; }
 
@@ -471,7 +471,7 @@ a.chip-link:visited {
 }
 
 // ---------------------------------------------------------------------------
-// Location — large map centrepiece with an overlay city chip.
+// Location — large map anchor with an overlay city chip.
 // ---------------------------------------------------------------------------
 
 .tile-inner--media {

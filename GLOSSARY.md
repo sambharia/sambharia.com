@@ -15,7 +15,8 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   snapshots keep their full data.
 - **Tile mosaic** — the dashboard layout: a 4-column grid on desktop, 3 on
   tablet and 2 on phones, with small gutters and mixed tile spans (Location is
-  the large map centrepiece; Photos and Listening are tall). On desktop the
+  the large map anchor; Photos sits immediately to its right, and Photos and
+  Listening are tall). On desktop the
   placement is explicit and fully covers every row, so the composition forms
   true rectangles with no empty holes; smaller breakpoints flow by span.
 - **Tile motion** — the tile interactions: a spring entrance on load, a small

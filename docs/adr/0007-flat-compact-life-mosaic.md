@@ -26,7 +26,8 @@ SCSS and vanilla JS (no React, Motion or ruido dependency on this Jekyll site).
 - The tile set is unchanged (14 tiles). Density comes from smaller tiles, not
   from deleting data: the mosaic is a 4-column grid on desktop, 3 on tablet and
   2 on phones, with small gutters and mixed spans. Location is the large map
-  centrepiece; Photos and Listening are tall tiles. On desktop the placement is
+  tile at the left of the top row, with Photos immediately to its right;
+  Listening is also a tall tile. On desktop the placement is
   **explicit, not dense-packed**: every row of the composition is fully
   occupied, so the grid forms true rectangles with no empty holes and no
   zig-zag. A test asserts full coverage of all twelve rows. Smaller breakpoints
@@ -60,7 +61,9 @@ SCSS and vanilla JS (no React, Motion or ruido dependency on this Jekyll site).
   `scripts/life-sync/media_sync.py` downloads the current public track art to
   `assets/images/life/listening-art.jpg` on each sync and the tile serves that
   local file first, falling back to the public URL if it is missing. This stops
-  the tile showing a blank or alt-text box while the CDN is slow. The asset is
+  the tile showing a blank or alt-text box while the CDN is slow. The cache is
+  refreshed by comparing downloaded bytes rather than trusting a local marker,
+  so a JPEG replaced by a checkout or merge cannot stay stale. The asset is
   inside the existing sync-owned asset allowlist.
 - Motion is hand-rolled rather than a spring library: tilt writes a transform on
   `.tile-inner` on mouse `pointermove` and clears it on leave. Reduced-motion
