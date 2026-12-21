@@ -3,15 +3,15 @@
   "handle": "sambharia",
   "platform": "X",
   "period_days": 28,
-  "posts": 44,
-  "impressions": 9152,
-  "engagements": 895,
-  "impressions_delta_pct": -81,
-  "engagements_delta_pct": -66,
-  "engagement_rate_pct": 9.8,
-  "likes": 185,
+  "posts": 51,
+  "impressions": 10092,
+  "engagements": 995,
+  "impressions_delta_pct": -79,
+  "engagements_delta_pct": -62,
+  "engagement_rate_pct": 9.9,
+  "likes": 201,
   "retweets": 2,
-  "replies": 22,
+  "replies": 26,
   "bookmarks": 9,
   "top_post": {
     "text": "こんにちは i’ve arrived in japan https://t.co/IGIc5JREVe",
@@ -20,10 +20,6 @@
     "engagements": 469
   },
   "daily": [
-    {
-      "date": "2026-11-24",
-      "views": 214
-    },
     {
       "date": "2026-11-25",
       "views": 0
@@ -70,7 +66,7 @@
     },
     {
       "date": "2026-12-06",
-      "views": 347
+      "views": 348
     },
     {
       "date": "2026-12-07",
@@ -114,11 +110,11 @@
     },
     {
       "date": "2026-12-17",
-      "views": 962
+      "views": 967
     },
     {
       "date": "2026-12-18",
-      "views": 743
+      "views": 762
     },
     {
       "date": "2026-12-19",
@@ -126,12 +122,16 @@
     },
     {
       "date": "2026-12-20",
-      "views": 793
+      "views": 889
     },
     {
       "date": "2026-12-21",
-      "views": 46
+      "views": 1352
+    },
+    {
+      "date": "2026-12-22",
+      "views": 0
     }
   ],
-  "updated_at": "2026-12-21T11:42:53+05:30"
+  "updated_at": "2026-12-22T01:37:31+05:30"
 }
