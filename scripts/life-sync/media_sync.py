@@ -252,15 +252,15 @@ def sync_listening_art(payload: dict, repo: Path, opener=None) -> bool:
 
     The tile serves the committed JPEG first (never a blank tile when the CDN
     is slow), falling back to the public URL only if the asset is missing.
+    The downloaded bytes are compared directly instead of trusting a marker:
+    a merge or checkout can replace the JPEG while leaving the marker in
+    place, and marker-only checks would then keep serving stale artwork.
     """
     url = listening_art_url(str(payload.get("art_url") or ""))
     if not url:
         return False
     target = repo / "assets/images/life/listening-art.jpg"
     marker = repo / "assets/images/life/.listening-art-source"
-    previous = marker.read_text().strip() if marker.exists() else ""
-    if previous == url and target.exists():
-        return False
     try:
         if opener is not None:
             response = opener(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}))
@@ -273,6 +273,14 @@ def sync_listening_art(payload: dict, repo: Path, opener=None) -> bool:
         log.info("Listening: artwork fetch failed (%s); keeping last cached art", exc)
         return False
     if len(data) < 1000:
+        return False
+    current = target.read_bytes() if target.exists() else None
+    if current == data:
+        # Keep the bookkeeping marker truthful if it was lost, but avoid
+        # rewriting an identical asset on every sync.
+        if not marker.exists() or marker.read_text().strip() != url:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_text(url + "\n")
         return False
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_bytes(data)
