@@ -304,25 +304,25 @@ body.life-body {
 
 // Explicit, even mosaic rows (no dense packing): every band has a straight
 // top and bottom edge, like ana.sh's composed grid. See _pages/life.md order.
-.tile--location { grid-column: 1 / span 2; grid-row: 1 / span 4; }
-.tile--fitness { grid-column: 3; grid-row: 1 / span 4; }
+.tile--location { grid-column: 2 / span 2; grid-row: 1 / span 4; }
+.tile--photos { grid-column: 1; grid-row: 1 / span 4; }
 .tile--weather { grid-column: 4; grid-row: 1 / span 2; }
-.tile--music { grid-column: 4; grid-row: 3 / span 4; }
+.tile--fitness { grid-column: 4; grid-row: 3 / span 4; }
 
 .tile--shipping { grid-column: 1 / span 2; grid-row: 5 / span 2; }
 .tile--lifting { grid-column: 3; grid-row: 5 / span 3; }
-.tile--socials { grid-column: 4; grid-row: 7 / span 2; }
+.tile--music { grid-column: 4; grid-row: 7 / span 4; }
 
 // The composition tiles the plane: every 4-column band is fully occupied,
 // so there are no empty holes and no ragged right or bottom edges.
-.tile--photos { grid-column: 1; grid-row: 7 / span 4; }
-.tile--reading { grid-column: 2; grid-row: 7 / span 2; }
-.tile--uses { grid-column: 2; grid-row: 9 / span 2; }
-.tile--blog { grid-column: 3; grid-row: 8 / span 3; }
-.tile--x { grid-column: 4; grid-row: 9 / span 4; }
+.tile--reading { grid-column: 1; grid-row: 7 / span 2; }
+.tile--uses { grid-column: 2; grid-row: 7 / span 2; }
+.tile--socials { grid-column: 3; grid-row: 8 / span 3; }
+.tile--x { grid-column: 1; grid-row: 9 / span 4; }
 
-.tile--site { grid-column: 2 / span 2; grid-row: 11 / span 2; }
-.tile--theme { grid-column: 1; grid-row: 11 / span 2; }
+.tile--site { grid-column: 3; grid-row: 11 / span 2; }
+.tile--blog { grid-column: 2; grid-row: 9 / span 4; }
+.tile--theme { grid-column: 4; grid-row: 11 / span 2; }
 
 // ---------------------------------------------------------------------------
 // Tile typography & shared pieces

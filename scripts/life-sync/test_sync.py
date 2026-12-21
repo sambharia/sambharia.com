@@ -2808,7 +2808,7 @@ class RepoIntegrationTests(unittest.TestCase):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         desktop = re.search(r"\.tile--location\s*\{([^}]*)\}", scss)
         self.assertIsNotNone(desktop)
-        self.assertRegex(desktop.group(1), r"grid-column:\s*1 / span 2")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*2 / span 2")
         self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 4")
 
     def test_location_map_svg_is_valid_xml_for_browsers(self):
