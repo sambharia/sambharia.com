@@ -165,6 +165,41 @@ class ReadingTests(unittest.TestCase):
             self.assertEqual(row["last_opened"].astimezone(TZ).strftime("%Y-%m-%d"), "2026-12-19")
             self.assertFalse(row["finished"])
 
+    def test_find_books_db_retries_interrupted_library_scan(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            library = (
+                home
+                / "Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary"
+            )
+            library.mkdir(parents=True)
+            db = library / "BKLibrary-test.sqlite"
+            db.write_bytes(b"sqlite")
+            original_glob = Path.glob
+            calls = {"count": 0}
+
+            def flaky_glob(path, pattern):
+                if path == library and calls["count"] == 0:
+                    calls["count"] += 1
+                    raise InterruptedError(4, "Interrupted system call")
+                return original_glob(path, pattern)
+
+            with mock.patch.object(Path, "glob", flaky_glob):
+                self.assertEqual(sync.find_books_db(home), db)
+            self.assertEqual(calls["count"], 1)
+
+    def test_find_books_db_fails_soft_when_library_scan_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp)
+            with mock.patch.object(
+                Path, "glob", side_effect=PermissionError("Operation not permitted")
+            ):
+                self.assertIsNone(sync.find_books_db(home))
+            with mock.patch.object(
+                Path, "glob", side_effect=InterruptedError("Interrupted system call")
+            ):
+                self.assertIsNone(sync.find_books_db(home))
+
 
 class PublicOnlyListeningTests(unittest.TestCase):
     def test_main_never_dispatches_private_history_without_public_config(self):
@@ -2389,6 +2424,50 @@ class AutoPublishSafetyTests(unittest.TestCase):
                     (work / "README.md").read_text(encoding="utf-8"),
                     "local readme edit\n",
                 )
+
+    def test_refresh_dedicated_checkout_fast_forwards_from_origin_main(self):
+        work, origin = make_git_repo(self.root)
+        old_head = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        other = self.root / "other"
+        subprocess.run(
+            ["git", "clone", str(origin), str(other)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        (other / "README.md").write_text("newer main\n", encoding="utf-8")
+        run_git(other, "add", "README.md")
+        run_git(other, "commit", "-m", "newer main")
+        run_git(other, "push", "origin", "main")
+        new_head = run_git(origin, "rev-parse", "main").stdout.strip()
+        self.assertNotEqual(old_head, new_head)
+
+        self.assertTrue(sync.refresh_dedicated_checkout(work))
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), new_head)
+        self.assertEqual((work / "README.md").read_text(encoding="utf-8"), "newer main\n")
+
+    def test_refresh_dedicated_checkout_refuses_diverged_checkout(self):
+        work, origin = make_git_repo(self.root)
+        run_git(work, "config", "user.name", "Life Sync Test")
+        run_git(work, "config", "user.email", "life-sync-test@example.invalid")
+        (work / "_data/life/reading.json").write_text('{"title": "Local"}\n', encoding="utf-8")
+        run_git(work, "add", "_data/life/reading.json")
+        run_git(work, "commit", "-m", "local commit")
+        local_head = run_git(work, "rev-parse", "HEAD").stdout.strip()
+        other = self.root / "other"
+        subprocess.run(
+            ["git", "clone", str(origin), str(other)],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        (other / "README.md").write_text("remote main\n", encoding="utf-8")
+        run_git(other, "add", "README.md")
+        run_git(other, "commit", "-m", "remote commit")
+        run_git(other, "push", "origin", "main")
+
+        self.assertFalse(sync.refresh_dedicated_checkout(work))
+        self.assertEqual(run_git(work, "rev-parse", "HEAD").stdout.strip(), local_head)
 
     def test_sync_reading_reports_cover_asset_changes(self):
         repo = self.root / "site"
