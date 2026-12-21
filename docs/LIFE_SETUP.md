@@ -13,6 +13,13 @@ involved. Publication is hybrid:
   through pull requests. See ADR 0002 for the ownership contract and ADR 0003
   for every tile contract.
 
+The page itself is a flat, compact mosaic (ADR 0007): no hero heading, no
+animated background, a dense 4/3/2-column grid with mixed tile spans, and
+ana.sh-style tile motion (mouse 3D tilt, hover scale, touch press). Tiles show
+only their signature element(s); the snapshots keep the full data. Socials is
+a 2×2 app-icon grid whose handles live in the accessible name and tooltip.
+Motion is disabled under `prefers-reduced-motion`, and there is no tile sound.
+
 Everything secret lives outside the repo in `~/.config/life-sync/` (directory
 mode `700`, files mode `600`). Never paste cookies, tokens, service-account
 keys, raw Health exports/samples, private config, or exact coordinates into

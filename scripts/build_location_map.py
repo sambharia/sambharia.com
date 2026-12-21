@@ -119,7 +119,7 @@ def build(ring: list[list[float]]) -> str:
         f'role="img" aria-labelledby="loc-map-title loc-map-desc">\n'
         f'  <title id="loc-map-title">City-level outline map of Bengaluru, India</title>\n'
         f'  <desc id="loc-map-desc">Static city boundary outline of Bengaluru at '
-        f"city level. Map data &copy; OpenStreetMap contributors.</desc>\n"
+        f"city level. Map data &#169; OpenStreetMap contributors.</desc>\n"
         f"  <defs>\n"
         f'    <pattern id="loc-map-grid" width="24" height="24" patternUnits="userSpaceOnUse">\n'
         f'      <path d="M24 0H0V24" fill="none" stroke="{ACCENT}" stroke-opacity="0.14" stroke-width="1"/>\n'

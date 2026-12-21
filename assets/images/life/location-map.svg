@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 420 320" role="img" aria-labelledby="loc-map-title loc-map-desc">
   <title id="loc-map-title">City-level outline map of Bengaluru, India</title>
-  <desc id="loc-map-desc">Static city boundary outline of Bengaluru at city level. Map data &copy; OpenStreetMap contributors.</desc>
+  <desc id="loc-map-desc">Static city boundary outline of Bengaluru at city level. Map data &#169; OpenStreetMap contributors.</desc>
   <defs>
     <pattern id="loc-map-grid" width="24" height="24" patternUnits="userSpaceOnUse">
       <path d="M24 0H0V24" fill="none" stroke="#8b7cf6" stroke-opacity="0.14" stroke-width="1"/>

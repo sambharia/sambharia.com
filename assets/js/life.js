@@ -4,6 +4,9 @@
  * - persisted light/dark theme toggle
  * - live public GitHub events for the Shipping card (static fallback data
  *   is already in the HTML)
+ * - ana.sh-style tile motion: mouse 3D tilt (spring reset), touch press
+ *   feedback. Mouse-only tilt, honours prefers-reduced-motion. No snow,
+ *   no background animation, no sound.
  */
 (function () {
   "use strict";
@@ -388,6 +391,79 @@
         });
     });
   }
+
+  // -------------------------------------------------------------------------
+  // Tile motion — ana.sh-style quirks.
+  // Mouse: 3D tilt toward the cursor (max ±7.5deg, perspective on .tile),
+  // spring reset on leave. Touch: brief press-down scale + accent border.
+  // Never on touch-pointers tilt; always disabled for reduced motion.
+  // -------------------------------------------------------------------------
+  var reduceMotion = window.matchMedia
+    ? window.matchMedia("(prefers-reduced-motion: reduce)")
+    : { matches: false };
+
+  var tiles = Array.prototype.slice.call(document.querySelectorAll(".tile"));
+  var MAX_TILT = 7.5;
+  var activeTilt = null;
+  var tiltFrame = null;
+
+  function resetTilt(tile) {
+    var inner = tile.querySelector(".tile-inner");
+    if (!inner) return;
+    inner.style.transform = "";
+    tile.classList.remove("is-tilting");
+  }
+
+  if (tiles.length && !reduceMotion.matches) {
+    tiles.forEach(function (tile) {
+      var inner = tile.querySelector(".tile-inner");
+      if (!inner) return;
+
+      tile.addEventListener("pointermove", function (event) {
+        if (event.pointerType !== "mouse") return;
+        var rect = tile.getBoundingClientRect();
+        var px = (event.clientX - rect.left) / rect.width;
+        var py = (event.clientY - rect.top) / rect.height;
+        var rotateY = (px - 0.5) * 2 * MAX_TILT;
+        var rotateX = (0.5 - py) * 2 * MAX_TILT;
+        tile.classList.add("is-tilting");
+        activeTilt = tile;
+        if (tiltFrame) return;
+        tiltFrame = requestAnimationFrame(function () {
+          inner.style.transform =
+            "scale(1.02) rotateX(" + rotateX.toFixed(2) + "deg) rotateY(" +
+            rotateY.toFixed(2) + "deg)";
+          tiltFrame = null;
+        });
+      });
+
+      tile.addEventListener("pointerleave", function (event) {
+        if (event.pointerType !== "mouse") return;
+        if (tiltFrame) {
+          cancelAnimationFrame(tiltFrame);
+          tiltFrame = null;
+        }
+        resetTilt(tile);
+        activeTilt = null;
+      });
+
+      // Touch (and pen) press feedback.
+      tile.addEventListener("pointerdown", function (event) {
+        if (event.pointerType === "mouse") return;
+        tile.classList.add("is-pressed");
+      });
+
+      function endPress() { tile.classList.remove("is-pressed"); }
+      tile.addEventListener("pointerup", endPress);
+      tile.addEventListener("pointercancel", endPress);
+      tile.addEventListener("pointerleave", endPress);
+    });
+  }
+
+  window.addEventListener("blur", function () {
+    if (activeTilt) resetTilt(activeTilt);
+    activeTilt = null;
+  });
 
   formatNumbers();
 })();
