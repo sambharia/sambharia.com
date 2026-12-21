@@ -229,13 +229,55 @@ def sync_public_listening(config: dict, data_dir: Path, now, opener=None) -> boo
     except (ValueError, RuntimeError) as exc:
         log.warning("Listening: %s; keeping last snapshot", exc)
         return keep_last_good_or_unconnected(data_dir, "music.json", now)
+    repo = data_dir.parent.parent
+    art_changed = sync_listening_art(payload, repo, opener=opener)
     changed = write_if_changed(data_dir / "music.json", payload, now)
     log.info(
         "Listening: public Songs on repeat %s -> %s",
         "updated" if changed else "unchanged",
         payload["title"],
     )
-    return changed
+    return changed or art_changed
+
+
+def listening_art_url(art_url: str) -> str:
+    """A larger public artwork variant for the small Listening tile."""
+    if not art_url.startswith("https://"):
+        return ""
+    return re.sub(r"w\d+-h\d+", "w400-h400", art_url)
+
+
+def sync_listening_art(payload: dict, repo: Path, opener=None) -> bool:
+    """Cache the current public track artwork locally.
+
+    The tile serves the committed JPEG first (never a blank tile when the CDN
+    is slow), falling back to the public URL only if the asset is missing.
+    """
+    url = listening_art_url(str(payload.get("art_url") or ""))
+    if not url:
+        return False
+    target = repo / "assets/images/life/listening-art.jpg"
+    marker = repo / "assets/images/life/.listening-art-source"
+    previous = marker.read_text().strip() if marker.exists() else ""
+    if previous == url and target.exists():
+        return False
+    try:
+        if opener is not None:
+            response = opener(urllib.request.Request(url, headers={"User-Agent": USER_AGENT}))
+            data = response.read()
+        else:
+            request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=30) as response:
+                data = response.read()
+    except (urllib.error.URLError, OSError, ValueError) as exc:
+        log.info("Listening: artwork fetch failed (%s); keeping last cached art", exc)
+        return False
+    if len(data) < 1000:
+        return False
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_bytes(data)
+    marker.write_text(url + "\n")
+    return True
 
 
 # ---------------------------------------------------------------------------

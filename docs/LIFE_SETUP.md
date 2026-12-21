@@ -13,6 +13,14 @@ involved. Publication is hybrid:
   through pull requests. See ADR 0002 for the ownership contract and ADR 0003
   for every tile contract.
 
+The page itself is a flat, compact mosaic (ADR 0007): no hero heading, no
+animated background, a 4/3/2-column grid whose desktop rows are fully covered
+(true rectangles, no holes), and ana.sh-style tile motion (mouse 3D tilt,
+hover scale, touch press). Tiles show only their signature element(s); the
+snapshots keep the full data. Socials is a 2×2 app-icon grid whose handles
+live in the accessible name and tooltip. Motion is disabled under
+`prefers-reduced-motion`, and there is no tile sound.
+
 Everything secret lives outside the repo in `~/.config/life-sync/` (directory
 mode `700`, files mode `600`). Never paste cookies, tokens, service-account
 keys, raw Health exports/samples, private config, or exact coordinates into
@@ -159,7 +167,12 @@ repeat**, not “last played”: this public view is not chronological history.
 It publishes the visible tracks, artists, albums, artwork, and links. Keep
 that profile shelf public for updates; making it private leaves the last
 snapshot in place. The album cover is also a click-to-play/pause button for
-a 30-second public iTunes preview when available (never autoplay).
+a 30-second public iTunes preview when available (never autoplay). Each sync
+also caches the current public track artwork to
+`assets/images/life/listening-art.jpg`; the tile serves that local JPEG first
+and only falls back to the public URL if the asset is missing, so the tile
+never renders a blank cover while the CDN is slow. The cached artwork is a
+sync-owned asset in the same allowlist as the Reading cover.
 
 Listening is **public-only**. Do not save YouTube Music cookies or configure
 private-history fallback for this tile; private history is not an approved
@@ -410,18 +423,24 @@ list. The tile shows Bengaluru, India only, plus India, Japan, Thailand, and
 UAE in the visited list. Do not add an exact position, street/neighbourhood
 detail, or device-derived location.
 
-The committed `assets/images/life/location-map.svg` is a simplified city
-boundary generated from public OpenStreetMap data (ODbL; relation 7902476).
+The committed `assets/images/life/location-map.svg` is a dark street-map style
+asset generated from public OpenStreetMap data (ODbL): the city boundary
+(relation 7902476) plus city-level water, parks and arterial roads from
+Overpass. It contains no street or neighbourhood labels and no coordinates.
 To regenerate this one-off local asset, run:
 
 ```bash
 python3 scripts/build_location_map.py
 ```
 
-For fully offline regeneration, save a Nominatim GeoJSON response outside the
-repository and pass `--input <geojson>`. The generator writes only the
-self-contained SVG; neither the Jekyll build nor the browser requests map
-data. Keep the visible OpenStreetMap copyright link when using this asset.
+For fully offline regeneration, save the Nominatim boundary GeoJSON and the
+Overpass element JSON outside the repository and pass
+`--boundary <geojson> --elements <overpass.json>`. The generator writes only
+the self-contained SVG; neither the Jekyll build nor the browser requests map
+data. The committed SVG is minified with svgo (multipass, precision 1, keeping
+`viewBox`, `<title>` and `<desc>`), and the file must keep `role="img"` after
+minification. Keep the visible OpenStreetMap copyright link when using this
+asset.
 
 ### Weather (Open-Meteo, no API key)
 

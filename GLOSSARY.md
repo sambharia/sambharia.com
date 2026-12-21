@@ -2,13 +2,27 @@
 
 Terms used across the life dashboard (`/life`) and its sync tooling.
 
-- **Life dashboard** — the public `/life/` page: a bento-style snapshot of
-  Siddharth's days, rendered by Jekyll from `_data/life/`, other local data,
-  and the site's existing writing collection.
+- **Life dashboard** — the public `/life/` page: a flat, compact bento mosaic
+  of Siddharth's days, rendered by Jekyll from `_data/life/`, other local
+  data, and the site's existing writing collection. There is no page hero or
+  "Life, lately" heading, no intro sidebar, and no animated background.
 - **Card / tile** — one unit on the dashboard. Current set (14): Fitness,
   Listening, Lifting, Reading, Shipping, X, Site, Location, What I use,
   Weather, Photos, Socials, Blog, and Theme toggle. Sleep, Recovery, and the
-  old standalone Writing source are not tiles; Blog uses existing notes.
+  old standalone Writing source are not tiles; Blog uses existing notes. Each
+  tile shows only its signature element(s) (for example Fitness rings and
+  Steps, Listening artwork and on-repeat, Socials app icons); the underlying
+  snapshots keep their full data.
+- **Tile mosaic** — the dashboard layout: a 4-column grid on desktop, 3 on
+  tablet and 2 on phones, with small gutters and mixed tile spans (Location is
+  the large map centrepiece; Photos and Listening are tall). On desktop the
+  placement is explicit and fully covers every row, so the composition forms
+  true rectangles with no empty holes; smaller breakpoints flow by span.
+- **Tile motion** — the tile interactions: a spring entrance on load, a small
+  hover scale plus a mouse-only 3D tilt that follows the cursor and springs
+  back on leave, and a press-down response on touch. No tilt on touch, no
+  falling snow, no drifting or twinkling background, and no tile sounds.
+  Motion is disabled when the user prefers reduced motion.
 - **Snapshot** — the most recent successfully synced values for a card. The
   page is static HTML rebuilt when data changes; it is not a live stream. A
   retained last-good snapshot can be older than its source.
@@ -70,8 +84,10 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   null-count boundary placeholders complete partial weeks without inventing
   contributions; no token or private contribution data is used.
 - **Location** — fixed city-level tile showing Bengaluru, India with a
-  locally committed static SVG map. Manual data in `_data/life/location.yml`;
-  no live map requests, device position, neighbourhood detail, or exact
+  locally committed static dark SVG map: the public city boundary, water,
+  parks and arterial roads in a dark blue/green palette, with an overlay city
+  chip and pin. Manual data in `_data/life/location.yml`; no live map
+  requests, street names, device position, neighbourhood detail, or exact
   coordinates. The visited list retains India, Japan, Thailand, and the UAE.
 - **Weather** — current city-level conditions from Open-Meteo, synced hourly
   from the personal Mac. Private local config supplies a published city
@@ -91,6 +107,9 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   software list or telemetry.
 - **Socials** — static public X, GitHub, LinkedIn, and Email links maintained
   in `_data/life/socials.yml`, mirroring the links already used on the site.
+  Rendered as a 2×2 grid of app-icon buttons with spring hover; the handle and
+  label are exposed through the accessible name and hover tooltip, not as
+  visible rows of text.
 - **Blog** — a build-time tile derived from the existing `site.notes`
   collection, sorted by `last_modified_at_timestamp`. It links the latest
   note's title and modification date plus all writing; no CMS, external feed,

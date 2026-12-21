@@ -2749,13 +2749,10 @@ class RepoIntegrationTests(unittest.TestCase):
             self.assertIn(needle, tile)
         self.assertLess(tile.index("{% if life.weather.sample %}"), tile.index("{% else %}"))
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
-        desktop = re.search(r"\.tile--weather,\s*\.tile--uses,\s*\.tile--socials,\s*\.tile--blog\s*\{([^}]*)\}", scss)
+        desktop = re.search(r"\.tile--weather\s*\{([^}]*)\}", scss)
         self.assertIsNotNone(desktop)
-        self.assertRegex(desktop.group(1), r"grid-column:\s*span 4")
-        tablet = scss.split("@media (max-width: 1020px)", 1)[1].split(
-            "@media (max-width: 680px)", 1
-        )[0]
-        self.assertRegex(tablet, r"\.tile--weather[\s\S]*?grid-column:\s*span 2")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*4")
+        self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 2")
         for banned in ["life.weather.city", "latitude", "longitude", "geolocation"]:
             self.assertNotIn(banned, tile.lower())
 
@@ -2795,7 +2792,6 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertIsNotNone(match, "Location tile missing from /life")
         tile = match.group(0)
         for needle in [
-            "Location",
             "{{ life.location.display",
             "{{ life.location.map",
             "{{ life.location.map_alt",
@@ -2808,6 +2804,23 @@ class RepoIntegrationTests(unittest.TestCase):
             self.assertIn(needle, tile)
         for banned in ["life.places", "life-map.svg", "Places", "geo"]:
             self.assertNotIn(banned, tile)
+        # The map is the large mosaic centrepiece.
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = re.search(r"\.tile--location\s*\{([^}]*)\}", scss)
+        self.assertIsNotNone(desktop)
+        self.assertRegex(desktop.group(1), r"grid-column:\s*2 / span 2")
+        self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 4")
+
+    def test_location_map_svg_is_valid_xml_for_browsers(self):
+        import xml.etree.ElementTree as ET
+
+        for path in [
+            self.ROOT / "assets/images/life/location-map.svg",
+        ]:
+            # Unescaped HTML entities such as &copy; make Chromium reject the SVG.
+            ET.parse(path)
+        generator = (self.ROOT / "scripts/build_location_map.py").read_text(encoding="utf-8")
+        self.assertNotIn("&copy;", generator)
 
     def test_location_map_asset_is_local_static_and_privacy_safe(self):
         asset = self.ROOT / "assets/images/life/location-map.svg"
@@ -2889,20 +2902,19 @@ class RepoIntegrationTests(unittest.TestCase):
             "life.fitness.active_energy_history",
             "life.fitness.distance_history",
             'data-format="number"',
-            "Steps",
-            "Active Energy",
-            "Distance",
+            "steps",
             "streak_days",
-            "week",
             "Not connected",
-            "{% if day.value == nil %}",
-            "Steps unavailable",
-            "day.value | default: 0 | times: 100.0",
         ]:
             self.assertIn(needle, article)
         self.assertIn("Walking/Running Distance", article)
-        self.assertIn("tile--fitness", (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8"))
-        self.assertIn("fitness-ring", (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8"))
+        # Compact tile: goals and histories stay in the accessible label, the
+        # weekly bar chart is no longer rendered inside the card (ADR 0007).
+        self.assertIn("life.fitness.history", article)
+        self.assertNotIn("fitness-bar--steps", article)
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertIn("tile--fitness", scss)
+        self.assertIn("fitness-ring", scss)
 
     def test_public_data_files_are_aggregated_and_not_samples_only(self):
         data_dir = self.ROOT / "_data/life"
@@ -3155,15 +3167,28 @@ class RepoIntegrationTests(unittest.TestCase):
         ]:
             self.assertIn(needle, js)
 
-    def test_life_uses_starfield_glass_design_with_light_theme(self):
+    def test_life_uses_flat_compact_design_with_light_theme(self):
         layout = (self.ROOT / "_layouts/life.html").read_text(encoding="utf-8")
-        self.assertIn("life-starfield", layout)
-        self.assertIn('aria-hidden="true"', layout)
+        # No starfield, nebula, or any other animated background layer.
+        self.assertNotIn("life-starfield", layout)
+        self.assertNotIn("star-layer", layout)
+        self.assertNotIn("nebula", layout)
+
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        # No hero heading or Snapshot pill above the mosaic (ADR 0007).
+        self.assertNotIn("life-head", page)
+        self.assertNotIn("life-title", page)
+        self.assertNotIn("Life, lately.</h1>", page)
+        self.assertNotIn("life-updated", page)
 
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
-        self.assertIn("star-layer", scss)
-        self.assertIn("star-nebula", scss)
-        self.assertIn("backdrop-filter", scss)
+        for banned in ["star-layer", "star-nebula", "life-twinkle", "life-drift"]:
+            self.assertNotIn(banned, scss)
+        # Flat tiles: no backdrop blur or glass gradients on the tile surface.
+        tile_inner = re.search(r"\.tile-inner \{(.*?)\n\}", scss, re.DOTALL).group(1)
+        self.assertNotIn("backdrop-filter", tile_inner)
+        self.assertNotIn("linear-gradient", tile_inner)
+        self.assertIn("background: var(--surface)", tile_inner)
         self.assertIn(':root[data-theme="light"]', scss)
         self.assertIn(':root[data-theme="dark"]', scss)
 
@@ -3173,6 +3198,30 @@ class RepoIntegrationTests(unittest.TestCase):
             r'(?m)^:root\[data-theme="light"\] \{(.*?)^\}', scss, re.DOTALL
         ).group(1)
         self.assertIn("color-scheme: light", light)
+
+    def test_tile_motion_is_mouse_only_tilt_with_touch_press_and_reduced_motion(self):
+        js = (self.ROOT / "assets/js/life.js").read_text(encoding="utf-8")
+        for needle in [
+            "prefers-reduced-motion: reduce",
+            'event.pointerType !== "mouse"',
+            "rotateX(",
+            "rotateY(",
+            "is-tilting",
+            "is-pressed",
+            'addEventListener("pointerleave"',
+            'addEventListener("pointerdown"',
+            "resetTilt",
+        ]:
+            self.assertIn(needle, js)
+        # No snow effect, no UI tap sounds (music preview playback is fine).
+        lowered = js.lower()
+        for banned in ["snowcap", "snowflake", "audiocontext", "ruido"]:
+            self.assertNotIn(banned, lowered)
+
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        self.assertIn("perspective: 800px", scss)
+        self.assertIn(".tile.is-pressed .tile-inner", scss)
+        self.assertIn("@media (prefers-reduced-motion: reduce)", scss)
 
     def test_listening_copy_is_songs_on_repeat_only(self):
         page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8").lower()
@@ -3195,12 +3244,63 @@ class RepoIntegrationTests(unittest.TestCase):
     def test_life_grid_is_responsive_and_ready_for_more_tiles(self):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         bento = re.search(r"\.bento \{(.*?)\}", scss, re.DOTALL).group(1)
-        self.assertIn("repeat(12", bento)
+        # Composed mosaic: 4 columns desktop, 3 tablet, 2 on phones (ADR 0007).
+        self.assertIn("repeat(4", bento)
+        self.assertIn("grid-auto-rows: 80px", bento)
         self.assertIn("overflow-x", scss)
 
-        mobile = scss.split("@media (max-width: 680px)", 1)[1]
-        self.assertIn("grid-template-columns: 1fr", mobile)
-        self.assertIn("grid-column: 1 / -1", mobile)
+        tablet = scss.split("@media (max-width: 1100px)", 1)[1]
+        self.assertIn("repeat(3", tablet)
+        mobile = scss.split("@media (max-width: 760px)", 1)[1]
+        self.assertIn("grid-template-columns: repeat(2", mobile)
+        self.assertNotIn("grid-template-columns: 1fr", mobile)
+
+        # Desktop uses explicit placement, not zig-zag dense packing.
+        desktop = scss.split("@media (max-width: 1100px)", 1)[0]
+        self.assertNotIn("grid-auto-flow: row dense", bento)
+        for cls in [
+            "location", "fitness", "weather", "music", "photos", "shipping",
+            "lifting", "reading", "socials", "uses", "blog", "x", "site", "theme",
+        ]:
+            block = re.search(r"\.tile--" + cls + r"\s*\{([^}]*)\}", desktop)
+            self.assertIsNotNone(block, f"tile--{cls} has no desktop placement")
+            self.assertIn("grid-column:", block.group(1))
+            self.assertIn("grid-row:", block.group(1))
+
+    def test_desktop_mosaic_has_no_tile_overlaps_or_zigzag(self):
+        # Tile bands must form clean rows, never the ragged dense-pack layout.
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = scss.split("@media (min-width: 1600px)", 1)[0]
+        occupied = {}
+        for match in re.finditer(
+            r"\.tile--(\w+)\s*\{\s*grid-column:\s*([^;]+);\s*grid-row:\s*([^;]+);\s*\}",
+            desktop,
+        ):
+            name, col, row = match.groups()
+            col_start, col_span = self._grid_track(col)
+            row_start, row_span = self._grid_track(row)
+            for r in range(row_start, row_start + row_span):
+                for c in range(col_start, col_start + col_span):
+                    self.assertNotIn((r, c), occupied, f"tile--{name} overlaps {occupied.get((r, c))}")
+                    occupied[(r, c)] = name
+        self.assertEqual(max((r for r, _ in occupied), default=0), 12)
+        # All 14 tiles are placed, and the last row is full (no trailing gap).
+        self.assertEqual(len(set(occupied.values())), 14)
+        # Every row of the composition is fully covered: a true rectangle,
+        # with no empty holes anywhere, not just at the bottom edge.
+        for row in range(1, 13):
+            self.assertEqual(
+                {c for (r, c) in occupied if r == row},
+                {1, 2, 3, 4},
+                f"row {row} has an empty cell",
+            )
+
+    @staticmethod
+    def _grid_track(value):
+        parts = [p.strip() for p in value.split("/")]
+        start = int(parts[0])
+        span = int(parts[1].replace("span", "").strip()) if len(parts) > 1 else 1
+        return start, span
 
     def test_setup_assets_exist(self):
         root = self.ROOT
@@ -3255,7 +3355,7 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertNotIn("nowrap", mobile_links.group(1))
         self.assertRegex(mobile_links.group(1), r"gap:\s*0\.[0-9]+em")
         life = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
-        life_mobile = life[life.index("@media (max-width: 680px)"):]
+        life_mobile = life[life.index("@media (max-width: 760px)"):]
         self.assertRegex(life_mobile, r"\.nav-links\s*\{[^}]*gap:\s*0\.[0-9]+em")
 
     def test_what_i_use_tile_lists_hardware_only(self):
@@ -3315,6 +3415,7 @@ class RepoIntegrationTests(unittest.TestCase):
             "note.url",
             "last_modified_at",
             'href="{{ site.baseurl }}/writing"',
+            "Read more",
         ]:
             self.assertIn(needle, tile)
         # Sensible empty state when no writing exists yet.
@@ -3328,19 +3429,34 @@ class RepoIntegrationTests(unittest.TestCase):
 
     def test_content_tiles_fit_the_bento_grid(self):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
-        desktop = re.search(
-            r"\.tile--uses,\s*\.tile--socials,\s*\.tile--blog\s*\{([^}]*)\}", scss
-        )
-        self.assertIsNotNone(desktop, "new tiles have no desktop grid spans")
-        self.assertRegex(desktop.group(1), r"grid-column:\s*span 4")
-
-        tablet = scss.split("@media (max-width: 1020px)", 1)[1].split(
-            "@media (max-width: 680px)", 1
-        )[0]
-        self.assertRegex(tablet, r"\.tile--uses[\s\S]*?grid-column:\s*span 2")
+        # Small content tiles occupy one column on desktop.
+        desktop = scss.split("@media (min-width: 1600px)", 1)[0]
+        for cls in ("uses", "socials", "blog", "reading", "weather", "x", "theme"):
+            block = re.search(r"\.tile--" + cls + r"\s*\{([^}]*)\}", desktop)
+            self.assertIsNotNone(block, f"tile--{cls} has no desktop placement")
+            col_start, col_span = self._grid_track(
+                block.group(1).split("grid-column:")[1].split(";")[0].strip()
+            )
+            self.assertEqual(col_span, 1, f"tile--{cls} spans more than one column")
 
         for cls in (".uses-list", ".social-list", ".blog-title"):
             self.assertIn(cls, scss)
+
+    def test_socials_tile_is_app_icon_grid_with_accessible_handles(self):
+        page = (self.ROOT / "_pages/life.md").read_text(encoding="utf-8")
+        tile = re.search(
+            r'<article class="tile tile--socials[^"]*".*?</article>', page, re.DOTALL
+        ).group(0)
+        self.assertIn("social-link--", tile)
+        self.assertIn("aria-label=", tile)
+        self.assertIn("data-tooltip=", tile)
+        self.assertIn("<svg", tile)
+        # Handles live in the accessible name/tooltip, not as visible text rows.
+        self.assertNotIn("social-handle", tile)
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        social_list = re.search(r"\.social-list \{(.*?)\n\}", scss, re.DOTALL).group(1)
+        self.assertIn("grid-template-columns: repeat(2", social_list)
+        self.assertIn("scale(1.1)", scss)
 
     @staticmethod
     def parse_photos_data(text):
