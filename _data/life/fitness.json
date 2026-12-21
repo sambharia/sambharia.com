@@ -1,78 +1,61 @@
 {
   "sample": false,
-  "today": 600,
-  "today_active_energy_kcal": 10,
-  "today_distance_km": 0.4,
-  "today_date": "2026-12-19",
+  "today": 200,
+  "today_active_energy_kcal": 0,
+  "today_distance_km": 0.2,
+  "today_date": "2026-12-21",
   "goals": {
     "steps": 10000,
     "active_energy_kcal": 500,
     "distance_km": 8.0
   },
   "goal_progress_pct": {
-    "steps": 6,
-    "active_energy_kcal": 2,
-    "distance_km": 5
+    "steps": 2,
+    "active_energy_kcal": 0,
+    "distance_km": 3
   },
-  "vs_yesterday_pct": -86,
-  "today_index": 5,
+  "vs_yesterday_pct": 0,
+  "today_index": 0,
   "week": [
     {
       "day": "M",
-      "date": "2026-12-14",
-      "value": 2300,
-      "active_energy_kcal": 70,
-      "distance_km": 1.6
+      "date": "2026-12-21",
+      "value": 200,
+      "active_energy_kcal": 0,
+      "distance_km": 0.2
     },
     {
       "day": "T",
-      "date": "2026-12-15",
-      "value": 4800,
-      "active_energy_kcal": 130,
-      "distance_km": 3.4
+      "date": "2026-12-22"
     },
     {
       "day": "W",
-      "date": "2026-12-16",
-      "value": 3300,
-      "active_energy_kcal": 110,
-      "distance_km": 2.5
+      "date": "2026-12-23"
     },
     {
       "day": "T",
-      "date": "2026-12-17",
-      "value": 4100,
-      "active_energy_kcal": 300,
-      "distance_km": 2.9
+      "date": "2026-12-24"
     },
     {
       "day": "F",
-      "date": "2026-12-18",
-      "value": 4200,
-      "active_energy_kcal": 250,
-      "distance_km": 3.0
+      "date": "2026-12-25"
     },
     {
       "day": "S",
-      "date": "2026-12-19",
-      "value": 600,
-      "active_energy_kcal": 10,
-      "distance_km": 0.4
+      "date": "2026-12-26"
     },
     {
       "day": "S",
-      "date": "2026-12-20",
-      "value": 0
+      "date": "2026-12-27"
     }
   ],
   "week_peaks": {
-    "steps": 4800,
-    "active_energy_kcal": 300,
-    "distance_km": 3.4
+    "steps": 200,
+    "active_energy_kcal": 1,
+    "distance_km": 1
   },
-  "streak_days": 60,
+  "streak_days": 1,
   "history": {
-    "2026-10-21": 8500,
     "2026-10-22": 6400,
     "2026-10-23": 3600,
     "2026-10-24": 4000,
@@ -131,10 +114,10 @@
     "2026-12-16": 3300,
     "2026-12-17": 4100,
     "2026-12-18": 4200,
-    "2026-12-19": 600
+    "2026-12-19": 600,
+    "2026-12-21": 200
   },
   "active_energy_history": {
-    "2026-10-21": 580,
     "2026-10-22": 380,
     "2026-10-23": 520,
     "2026-10-24": 90,
@@ -193,10 +176,10 @@
     "2026-12-16": 110,
     "2026-12-17": 300,
     "2026-12-18": 250,
-    "2026-12-19": 10
+    "2026-12-19": 10,
+    "2026-12-21": 0
   },
   "distance_history": {
-    "2026-10-21": 6.6,
     "2026-10-22": 3.9,
     "2026-10-23": 2.3,
     "2026-10-24": 2.4,
@@ -255,7 +238,8 @@
     "2026-12-16": 2.5,
     "2026-12-17": 2.9,
     "2026-12-18": 3.0,
-    "2026-12-19": 0.4
+    "2026-12-19": 0.4,
+    "2026-12-21": 0.2
   },
-  "updated_at": "2026-12-20T15:03:40+05:30"
+  "updated_at": "2026-12-21T12:34:53+05:30"
 }
