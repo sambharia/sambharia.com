@@ -221,7 +221,19 @@ def find_books_db(home: Path | None = None) -> Path | None:
         / "Library/Containers/com.apple.iBooksX/Data/Documents/BKLibrary"
     )
     candidates = []
-    for path in base.glob("BKLibrary-*.sqlite"):
+    paths = []
+    for attempt in range(3):
+        try:
+            paths = list(base.glob("BKLibrary-*.sqlite"))
+            break
+        except InterruptedError:
+            if attempt == 2:
+                log.warning("Reading: Apple Books library scan was interrupted; keeping last snapshot")
+                return None
+        except OSError:
+            log.warning("Reading: could not scan Apple Books library; keeping last snapshot")
+            return None
+    for path in paths:
         if path.is_file():
             try:
                 candidates.append((path.stat().st_mtime, path))
@@ -1085,6 +1097,26 @@ def git_commit_and_push(repo: Path, paths: list[Path], runner=None) -> bool:
     return True
 
 
+def refresh_dedicated_checkout(repo: Path, runner=None) -> bool:
+    """Fast-forward the automation checkout to origin/main before syncing."""
+    repo_root = Path(repo).resolve()
+    run = runner or subprocess.run
+    git = ["git", "-C", str(repo_root)]
+    fetch = run([*git, "fetch", "--quiet", "origin", "main"], check=False, capture_output=True, text=True)
+    if fetch.returncode != 0:
+        log.warning("git fetch origin main failed (exit %s); continuing with local checkout", fetch.returncode)
+        return False
+    ancestor = run([*git, "merge-base", "--is-ancestor", "HEAD", "FETCH_HEAD"], check=False)
+    if ancestor.returncode != 0:
+        log.error("life-sync checkout has commits not on origin/main; resolve the automation checkout first")
+        return False
+    merge = run([*git, "merge", "--ff-only", "FETCH_HEAD"], check=False, capture_output=True, text=True)
+    if merge.returncode != 0:
+        log.warning("life-sync checkout could not fast-forward to origin/main")
+        return False
+    return True
+
+
 def load_config(config_dir: Path) -> dict:
     data = load_json(config_dir / "config.json") or {}
     return data if isinstance(data, dict) else {}
@@ -1139,6 +1171,9 @@ def main(argv=None) -> int:
     config = load_config(config_dir)
     tz = resolve_tz(config.get("timezone"))
     now = datetime.now(tz)
+    push = args.push if args.push is not None else bool(config.get("auto_push", False))
+    if push and not refresh_dedicated_checkout(repo):
+        return 1
 
     existing_lifting = load_json(data_dir / "lifting.json") or {}
     try:
@@ -1211,7 +1246,6 @@ def main(argv=None) -> int:
         if sync_weather(config, data_dir, now, force=args.force_weather):
             changed.append(data_dir / "weather.json")
 
-    push = args.push if args.push is not None else bool(config.get("auto_push", False))
     if changed:
         if push:
             try:
