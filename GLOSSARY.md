@@ -82,8 +82,10 @@ Terms used across the life dashboard (`/life`) and its sync tooling.
   null-count boundary placeholders complete partial weeks without inventing
   contributions; no token or private contribution data is used.
 - **Location** — fixed city-level tile showing Bengaluru, India with a
-  locally committed static SVG map. Manual data in `_data/life/location.yml`;
-  no live map requests, device position, neighbourhood detail, or exact
+  locally committed static dark SVG map: the public city boundary, water,
+  parks and arterial roads in a dark blue/green palette, with an overlay city
+  chip and pin. Manual data in `_data/life/location.yml`; no live map
+  requests, street names, device position, neighbourhood detail, or exact
   coordinates. The visited list retains India, Japan, Thailand, and the UAE.
 - **Weather** — current city-level conditions from Open-Meteo, synced hourly
   from the personal Mac. Private local config supplies a published city

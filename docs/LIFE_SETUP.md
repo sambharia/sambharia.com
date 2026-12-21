@@ -417,18 +417,24 @@ list. The tile shows Bengaluru, India only, plus India, Japan, Thailand, and
 UAE in the visited list. Do not add an exact position, street/neighbourhood
 detail, or device-derived location.
 
-The committed `assets/images/life/location-map.svg` is a simplified city
-boundary generated from public OpenStreetMap data (ODbL; relation 7902476).
+The committed `assets/images/life/location-map.svg` is a dark street-map style
+asset generated from public OpenStreetMap data (ODbL): the city boundary
+(relation 7902476) plus city-level water, parks and arterial roads from
+Overpass. It contains no street or neighbourhood labels and no coordinates.
 To regenerate this one-off local asset, run:
 
 ```bash
 python3 scripts/build_location_map.py
 ```
 
-For fully offline regeneration, save a Nominatim GeoJSON response outside the
-repository and pass `--input <geojson>`. The generator writes only the
-self-contained SVG; neither the Jekyll build nor the browser requests map
-data. Keep the visible OpenStreetMap copyright link when using this asset.
+For fully offline regeneration, save the Nominatim boundary GeoJSON and the
+Overpass element JSON outside the repository and pass
+`--boundary <geojson> --elements <overpass.json>`. The generator writes only
+the self-contained SVG; neither the Jekyll build nor the browser requests map
+data. The committed SVG is minified with svgo (multipass, precision 1, keeping
+`viewBox`, `<title>` and `<desc>`), and the file must keep `role="img"` after
+minification. Keep the visible OpenStreetMap copyright link when using this
+asset.
 
 ### Weather (Open-Meteo, no API key)
 

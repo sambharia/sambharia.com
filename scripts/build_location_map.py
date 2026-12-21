@@ -1,146 +1,258 @@
 #!/usr/bin/env python3
-"""Generate the Location tile's static city-level map SVG.
+"""Generate the Location tile's static dark city map SVG.
 
-The outline is the public city boundary of Bengaluru (OpenStreetMap
-relation 7902476, ODbL), projected to plain pixel coordinates, simplified,
-and rendered as a self-contained SVG. It is city-level only: no streets,
-neighbourhood labels, coordinates, device location, or runtime map requests.
-The generated SVG is committed; Jekyll and the browser never fetch map data.
+City-level Bengaluru (OpenStreetMap, ODbL): the public city boundary, water,
+parks and arterial roads rendered as one committed, self-contained SVG in a
+dark blue/green map style. No street names, neighbourhoods, coordinates,
+device location, or runtime map requests: the tile never fetches map data.
 
 Usage:
+    python3 scripts/build_location_map.py --output assets/images/life/location-map.svg
+
+Offline regeneration (no network):
     python3 scripts/build_location_map.py \
+        --boundary blr-boundary.json --elements blr-map-data.json \
         --output assets/images/life/location-map.svg
 
-Pass --input <geojson> to regenerate offline from a previously saved
-Nominatim GeoJSON response.
+The committed SVG is additionally minified with svgo (multipass, precision 1,
+viewBox/title/desc kept). No third-party service is contacted at page load.
 """
 
 from __future__ import annotations
 
 import argparse
 import json
-import math
 import urllib.request
 from pathlib import Path
 
-SOURCE_URL = (
+USER_AGENT = "sambharia.com life dashboard static map build (one-off)"
+BOUNDARY_URL = (
     "https://nominatim.openstreetmap.org/lookup?"
     "osm_ids=R7902476&format=geojson&polygon_geojson=1"
 )
-USER_AGENT = "sambharia.com life dashboard static map build (one-off)"
+# City-level bounding box, not a device position.
+BBOX = (12.80, 77.35, 13.20, 77.90)  # south, west, north, east
+OVERPASS_URL = "https://overpass-api.de/api/interpreter"
+OVERPASS_QUERY = """
+[out:json][timeout:90][bbox:12.80,77.35,13.20,77.90];
+(
+  way["natural"="water"];
+  relation["natural"="water"];
+  way["waterway"~"river|canal"];
+  way["leisure"~"park|garden|nature_reserve"];
+  relation["leisure"~"park|garden|nature_reserve"];
+  way["landuse"~"forest|grass|recreation_ground"];
+  relation["landuse"~"forest|grass|recreation_ground"];
+  way["highway"~"motorway|trunk|primary|secondary"];
+);
+out geom;
+"""
 
-WIDTH = 420
-HEIGHT = 320
-PADDING = 26.0
-SIMPLIFY_TOLERANCE = 0.0012  # degrees, roughly 130 m
+WIDTH = 840
+HEIGHT = 600
 
-ACCENT = "#8b7cf6"
+# Dark map palette (land / water / parks / roads), like ana.sh's dark map.
+LAND = "#161a23"
+LAND_EDGE = "#2a3242"
+WATER = "#1e4874"
+WATER_EDGE = "#3874ad"
+PARK = "#1e4034"
+PARK_EDGE = "#2f5f4a"
+ROAD_MINOR = "#2b3342"
+ROAD_MAJOR = "#414d64"
+
+WATER_TAGS = (("natural", "water"), ("landuse", "basin"), ("landuse", "reservoir"))
+PARK_TAGS = (
+    ("leisure", "park"),
+    ("leisure", "garden"),
+    ("leisure", "nature_reserve"),
+    ("landuse", "forest"),
+    ("landuse", "grass"),
+    ("landuse", "recreation_ground"),
+    ("natural", "wood"),
+)
+MAJOR_ROADS = {"motorway", "trunk", "primary"}
+MINOR_ROADS = {"secondary"}
 
 
-def load_ring(input_path: Path | None) -> list[list[float]]:
-    if input_path is not None:
-        data = json.loads(input_path.read_text(encoding="utf-8"))
-    else:
-        request = urllib.request.Request(SOURCE_URL, headers={"User-Agent": USER_AGENT})
-        with urllib.request.urlopen(request, timeout=60) as resp:
-            data = json.load(resp)
-    geometry = data["features"][0]["geometry"]
+def fetch(url: str, data: bytes | None = None):
+    request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT})
+    with urllib.request.urlopen(request, timeout=120) as resp:
+        return json.load(resp)
+
+
+def load_sources(boundary: Path | None, elements: Path | None):
+    boundary_data = (
+        json.loads(boundary.read_text()) if boundary else fetch(BOUNDARY_URL)
+    )
+    elements_data = (
+        json.loads(elements.read_text())
+        if elements
+        else fetch(OVERPASS_URL, OVERPASS_QUERY.encode())
+    )
+    return boundary_data, elements_data
+
+
+def boundary_ring(boundary_data) -> list[tuple[float, float]]:
+    geometry = boundary_data["features"][0]["geometry"]
     coords = geometry["coordinates"]
     polygons = [coords] if geometry["type"] == "Polygon" else coords
-    # Use the outer ring of the largest polygon; city-level outline only.
     ring = max((polygon[0] for polygon in polygons), key=len)
     if ring and ring[0] == ring[-1]:
         ring = ring[:-1]
-    return ring
+    return [(float(lon), float(lat)) for lon, lat in ring]
 
 
-def simplify(points: list[tuple[float, float]], tol: float) -> list[tuple[float, float]]:
-    """Douglas-Peucker simplification for a closed ring."""
-    if len(points) <= 4:
-        return points
+class Projection:
+    def __init__(self, ring: list[tuple[float, float]]):
+        lons = [p[0] for p in ring]
+        lats = [p[1] for p in ring]
+        self.min_lon, self.max_lon = min(lons), max(lons)
+        self.min_lat, self.max_lat = min(lats), max(lats)
+        span_x = max(self.max_lon - self.min_lon, 1e-6)
+        span_y = max(self.max_lat - self.min_lat, 1e-6)
+        # Zoom slightly past the boundary so the city fills the wide tile
+        # edge-to-edge instead of floating in empty margins.
+        pad_lon = span_x * 0.03
+        pad_lat = span_y * 0.03
+        self.min_lon -= pad_lon
+        self.max_lon += pad_lon
+        self.min_lat -= pad_lat
+        self.max_lat += pad_lat
+        span_x = self.max_lon - self.min_lon
+        span_y = self.max_lat - self.min_lat
+        padding = 0.0
+        self.scale = min((WIDTH - 2 * padding) / span_x, (HEIGHT - 2 * padding) / span_y)
+        self.offset_x = (WIDTH - span_x * self.scale) / 2
+        self.offset_y = (HEIGHT - span_y * self.scale) / 2
 
-    def segment_distance(p, a, b):
-        dx, dy = b[0] - a[0], b[1] - a[1]
-        if dx == 0 and dy == 0:
-            return math.hypot(p[0] - a[0], p[1] - a[1])
-        return abs(dy * p[0] - dx * p[1] + b[0] * a[1] - b[1] * a[0]) / math.hypot(dx, dy)
-
-    def dp(pts):
-        if len(pts) < 3:
-            return pts
-        a, b = pts[0], pts[-1]
-        idx, dmax = 0, 0.0
-        for i in range(1, len(pts) - 1):
-            d = segment_distance(pts[i], a, b)
-            if d > dmax:
-                dmax, idx = d, i
-        if dmax > tol:
-            left = dp(pts[: idx + 1])
-            right = dp(pts[idx:])
-            return left[:-1] + right
-        return [a, b]
-
-    # Split the ring at its two far-apart ends so simplification stays stable.
-    split = len(points) // 2
-    first = dp(points[: split + 1])
-    second = dp(points[split:] + [points[0]])
-    return first[:-1] + second[:-1]
-
-
-def project(ring: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    lons = [p[0] for p in ring]
-    lats = [p[1] for p in ring]
-    min_lon, max_lon = min(lons), max(lons)
-    min_lat, max_lat = min(lats), max(lats)
-    span_x = max(max_lon - min_lon, 1e-6)
-    span_y = max(max_lat - min_lat, 1e-6)
-    scale = min((WIDTH - 2 * PADDING) / span_x, (HEIGHT - 2 * PADDING) / span_y)
-    offset_x = (WIDTH - span_x * scale) / 2
-    offset_y = (HEIGHT - span_y * scale) / 2
-    return [
-        (
-            offset_x + (lon - min_lon) * scale,
-            offset_y + (max_lat - lat) * scale,
+    def __call__(self, lon: float, lat: float) -> tuple[float, float]:
+        return (
+            self.offset_x + (lon - self.min_lon) * self.scale,
+            self.offset_y + (self.max_lat - lat) * self.scale,
         )
-        for lon, lat in ring
-    ]
 
 
-def build(ring: list[list[float]]) -> str:
-    simplified = simplify([(float(lon), float(lat)) for lon, lat in ring], SIMPLIFY_TOLERANCE)
-    points: list[tuple[int, int]] = []
-    for x, y in project(simplified):
-        rounded = (round(x), round(y))
-        if not points or points[-1] != rounded:
-            points.append(rounded)
-    path = "M" + "L".join(f"{x} {y}" for x, y in points) + "Z"
-    return (
-        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" '
-        f'role="img" aria-labelledby="loc-map-title loc-map-desc">\n'
-        f'  <title id="loc-map-title">City-level outline map of Bengaluru, India</title>\n'
-        f'  <desc id="loc-map-desc">Static city boundary outline of Bengaluru at '
-        f"city level. Map data &#169; OpenStreetMap contributors.</desc>\n"
-        f"  <defs>\n"
-        f'    <pattern id="loc-map-grid" width="24" height="24" patternUnits="userSpaceOnUse">\n'
-        f'      <path d="M24 0H0V24" fill="none" stroke="{ACCENT}" stroke-opacity="0.14" stroke-width="1"/>\n'
-        f"    </pattern>\n"
-        f"  </defs>\n"
-        f'  <rect width="{WIDTH}" height="{HEIGHT}" fill="url(#loc-map-grid)"/>\n'
-        f'  <path class="loc-map-boundary" d="{path}" fill="{ACCENT}" fill-opacity="0.26" '
-        f'stroke="{ACCENT}" stroke-opacity="0.9" stroke-width="1.6" stroke-linejoin="round"/>\n'
-        f"</svg>\n"
+def path_from_geometry(geometry, project, close: bool) -> str:
+    points = [project(point["lon"], point["lat"]) for point in geometry]
+    if len(points) < (3 if close else 2):
+        return ""
+    chunks = [f"M{points[0][0]:.1f} {points[0][1]:.1f}"]
+    chunks += [f"L{x:.1f} {y:.1f}" for x, y in points[1:]]
+    if close:
+        chunks.append("Z")
+    return "".join(chunks)
+
+
+def collect_shapes(elements, project):
+    water, parks, rivers, minor_roads, major_roads = [], [], [], [], []
+    for element in elements:
+        tags = element.get("tags", {})
+        kind = element.get("type")
+        if kind == "way":
+            geometry = element.get("geometry") or []
+            highway = tags.get("highway", "")
+            if highway in MAJOR_ROADS or highway in MINOR_ROADS:
+                path = path_from_geometry(geometry, project, close=False)
+                if not path:
+                    continue
+                (major_roads if highway in MAJOR_ROADS else minor_roads).append(path)
+                continue
+            is_water = any(tags.get(k) == v for k, v in WATER_TAGS)
+            is_park = any(tags.get(k) == v for k, v in PARK_TAGS)
+            if tags.get("waterway") in ("river", "canal"):
+                path = path_from_geometry(geometry, project, close=False)
+                if path:
+                    rivers.append(path)
+                continue
+            if not (is_water or is_park):
+                continue
+            path = path_from_geometry(geometry, project, close=True)
+            if not path:
+                continue
+            (water if is_water else parks).append(path)
+        elif kind == "relation":
+            # Multipolygons: outer rings filled, inner rings cut out (evenodd).
+            is_water = any(tags.get(k) == v for k, v in WATER_TAGS)
+            is_park = any(tags.get(k) == v for k, v in PARK_TAGS)
+            if not (is_water or is_park):
+                continue
+            outers, inners = [], []
+            for member in element.get("members", []):
+                if member.get("type") != "way" or not member.get("geometry"):
+                    continue
+                path = path_from_geometry(member["geometry"], project, close=True)
+                if not path:
+                    continue
+                (inners if member.get("role") == "inner" else outers).append(path)
+            if not outers:
+                continue
+            (water if is_water else parks).append("".join(outers + inners))
+    return water, parks, rivers, minor_roads, major_roads
+
+
+def build(boundary_data, elements_data) -> str:
+    ring = boundary_ring(boundary_data)
+    project = Projection(ring)
+    boundary_path = path_from_geometry(
+        [{"lon": lon, "lat": lat} for lon, lat in ring], project, close=True
     )
+    water, parks, rivers, minor_roads, major_roads = collect_shapes(
+        elements_data.get("elements", []), project
+    )
+
+    def layer(paths: list[str], fill: str, extra: str = "") -> str:
+        joined = "".join(paths)
+        if not joined:
+            return ""
+        return f'    <path d="{joined}" fill="{fill}" fill-rule="evenodd" {extra}/>\n'
+
+    def strokes(paths: list[str], color: str, width: float, opacity: float) -> str:
+        joined = "".join(paths)
+        if not joined:
+            return ""
+        return (
+            f'    <path d="{joined}" fill="none" stroke="{color}" '
+            f'stroke-width="{width}" stroke-opacity="{opacity}" '
+            f'stroke-linecap="round" stroke-linejoin="round"/>\n'
+        )
+
+    # svgo-friendly: keep title/desc, the viewBox and role="img".
+    svg = [
+        f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {WIDTH} {HEIGHT}" '
+        f'role="img" aria-labelledby="loc-map-title loc-map-desc">\n',
+        '  <title id="loc-map-title">Dark city-level map of Bengaluru, India</title>\n',
+        '  <desc id="loc-map-desc">Static city-level map of Bengaluru showing its '
+        "boundary, water, parks and arterial roads. No street names, neighbourhoods "
+        "or coordinates. Map data &#169; OpenStreetMap contributors.</desc>\n",
+        "  <defs>\n",
+        f'    <clipPath id="loc-city-clip"><path d="{boundary_path}"/></clipPath>\n',
+        "  </defs>\n",
+        f'  <rect width="{WIDTH}" height="{HEIGHT}" fill="{LAND}"/>\n',
+        '  <g clip-path="url(#loc-city-clip)">\n',
+        layer(parks, PARK, f'stroke="{PARK_EDGE}" stroke-width="0.8"'),
+        layer(water, WATER, f'stroke="{WATER_EDGE}" stroke-width="1"'),
+        strokes(minor_roads, ROAD_MINOR, 1.1, 0.75),
+        strokes(major_roads, ROAD_MAJOR, 2.0, 0.9),
+        strokes(rivers, WATER_EDGE, 2.2, 0.85),
+        "  </g>\n",
+        f'  <path class="loc-map-boundary" d="{boundary_path}" fill="none" '
+        f'stroke="{LAND_EDGE}" stroke-width="1.6" stroke-linejoin="round"/>\n',
+        "</svg>\n",
+    ]
+    return "".join(svg)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--output", default="assets/images/life/location-map.svg")
-    parser.add_argument("--input", type=Path, default=None)
+    parser.add_argument("--boundary", type=Path, default=None)
+    parser.add_argument("--elements", type=Path, default=None)
     args = parser.parse_args()
-    ring = load_ring(args.input)
+    boundary_data, elements_data = load_sources(args.boundary, args.elements)
     out = Path(args.output)
     out.parent.mkdir(parents=True, exist_ok=True)
-    out.write_text(build(ring), encoding="utf-8")
+    out.write_text(build(boundary_data, elements_data), encoding="utf-8")
     print(f"wrote {out} ({out.stat().st_size:,} bytes)")
 
 

@@ -56,3 +56,9 @@ SCSS and vanilla JS (no React, Motion or ruido dependency on this Jekyll site).
 - The Location SVG had an unescaped `&copy;` entity that Chromium rejects as
   invalid XML, leaving the map blank. It is now a numeric character reference in
   both `assets/images/life/location-map.svg` and `scripts/build_location_map.py`.
+- The Location map is no longer a purple outline: it is a dark street-map style
+  (blue water, green parks, arterial roads, muted land) generated once from the
+  public OpenStreetMap city boundary and Overpass city-level features by
+  `scripts/build_location_map.py`, then minified with svgo. Still one committed
+  static SVG with no runtime map requests, no street/neighbourhood labels and
+  no coordinates, so the Location privacy contract is unchanged.
