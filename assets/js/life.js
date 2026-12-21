@@ -105,51 +105,9 @@
         var recent = events.filter(function (ev) {
           return new Date(ev.created_at).getTime() >= weekAgo;
         });
-        var latest = recent[0] || events[0];
-        var repos = {};
-        recent.forEach(function (ev) {
-          if (ev.repo && ev.repo.name) repos[ev.repo.name] = true;
-        });
-
-        var message = latest.type;
-        if (latest.type === "PushEvent" && latest.payload) {
-          var commits = latest.payload.commits || [];
-          var lastCommit = commits[commits.length - 1];
-          if (lastCommit && lastCommit.message) {
-            message = lastCommit.message;
-          } else if (latest.payload.ref) {
-            message =
-              "pushed to " +
-              String(latest.payload.ref).replace(/^refs\/heads\//, "");
-          } else {
-            message = "pushed commits";
-          }
-        } else if (latest.payload && latest.payload.action) {
-          message =
-            latest.payload.action +
-            " " +
-            latest.type.replace(/Event$/, "").toLowerCase();
-        }
-        message = String(message || "").split("\n")[0];
-
         var eventsEl = document.querySelector('[data-shipping="events"]');
-        var repoEl = document.querySelector('[data-shipping="repo"]');
-        var msgEl = document.querySelector('[data-shipping="message"]');
-        var reposEl = document.querySelector('[data-shipping="repos"]');
-
         if (eventsEl) {
           eventsEl.textContent = numberFmt.format(recent.length);
-        }
-        if (repoEl && latest.repo && latest.repo.name) {
-          repoEl.textContent = latest.repo.name;
-        }
-        if (msgEl && message) {
-          msgEl.textContent = message;
-          msgEl.title = message;
-        }
-        if (reposEl) {
-          var repoCount = Object.keys(repos).length;
-          reposEl.textContent = repoCount + (repoCount === 1 ? " repo" : " repos");
         }
       })
       .catch(function () {

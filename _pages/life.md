@@ -119,7 +119,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
         </div>
         <p class="weather-condition">{{ life.weather.condition }}</p>
         <p class="weather-meta">Feels {{ life.weather.feels_like_c }}&deg;C &middot; {{ life.weather.humidity_pct }}% humidity</p>
-        <p class="weather-meta weather-source">{{ life.location.display }} &middot; <a class="weather-source-link" href="https://open-meteo.com/" target="_blank" rel="noopener">Open-Meteo</a> &middot; <time datetime="{{ life.weather.updated_at }}">{{ life.weather.updated_at | date: "%b %-d, %H:%M" }}</time></p>
+        <p class="weather-meta weather-source">{{ life.location.display }} &middot; <a class="weather-source-link" href="https://open-meteo.com/" target="_blank" rel="noopener" title="Open-Meteo · updated {{ life.weather.updated_at | date: '%b %-d, %H:%M' }}">Open-Meteo</a> &middot; <time datetime="{{ life.weather.updated_at }}">{{ life.weather.updated_at | date: "%b %-d" }}</time></p>
       {% endif %}
     </div>
   </article>
@@ -142,7 +142,7 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
         <div class="music-art">
           <div class="vinyl" aria-hidden="true"><span class="vinyl-label"></span></div>
           <button class="album-sleeve music-play{% unless life.music.art_url and life.music.art_url != '' %} album-sleeve--empty{% endunless %}" type="button" data-video-id="{{ life.music.video_id }}" aria-label="Play preview of {{ life.music.title | escape }}" aria-pressed="false" title="Play / pause 30-sec preview">
-            {% if life.music.art_url and life.music.art_url != '' %}<img class="album-cover" src="{{ life.music.art_url }}" alt="Album artwork for {{ life.music.title | escape }}" loading="lazy">{% else %}<span class="album-glyph" aria-hidden="true">&#9835;</span>{% endif %}
+            {% if life.music.art_url and life.music.art_url != '' %}<img class="album-cover" src="{{ '/assets/images/life/listening-art.jpg' | relative_url }}" data-art-fallback="{{ life.music.art_url | replace: 'w120-h120', 'w400-h400' }}" alt="Album artwork for {{ life.music.title | escape }}" loading="eager" decoding="async" onerror="if(!this.dataset.retried){this.dataset.retried='1';this.src=this.dataset.artFallback;}else{this.style.display='none';}">{% else %}<span class="album-glyph" aria-hidden="true">&#9835;</span>{% endif %}
             <span class="music-play-icon" aria-hidden="true"><svg class="icon-play" viewBox="0 0 24 24"><path d="m8 5 11 7-11 7Z"></path></svg><svg class="icon-pause" viewBox="0 0 24 24"><path d="M7 5h4v14H7zM14 5h4v14h-4z"></path></svg></span>
           </button>
         </div>
@@ -163,24 +163,6 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
             {% endfor %}
           </ol>
         </div>
-      {% endif %}
-    </div>
-  </article>
-
-  <article class="tile tile--photos">
-    <div class="tile-inner tile-inner--media">
-      <header class="tile-head tile-head--overlay">
-        <h2 class="tile-label">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
-          Photos
-        </h2>
-        <a class="tile-chip chip-link" href="{{ '/photos/' | relative_url }}">{{ site.data.photos | size }} photos <span aria-hidden="true">&#8599;</span></a>
-      </header>
-      {% if featured_photo %}
-      <a class="photos-feature" href="{{ '/photos/' | relative_url }}" aria-label="View the photos gallery: {{ featured_photo.caption | escape }}">
-        <img src="{{ featured_photo.src | relative_url }}" alt="{{ featured_photo.alt | escape }}" loading="eager" decoding="async">
-        <span class="photos-feature-caption">{{ featured_photo.caption }}</span>
-      </a>
       {% endif %}
     </div>
   </article>
@@ -208,8 +190,6 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
           <div class="contribution-graph" id="contribution-graph" role="img" aria-label="GitHub contributions over the last year"></div>
         </div>
         <p class="contribution-caption"><span>last year</span><span id="contribution-total"></span></p>
-        <p class="shipping-msg" data-shipping="message">{{ life.shipping.latest_message }}</p>
-        <p class="shipping-latest" data-shipping="repo">{{ life.shipping.latest_repo }}</p>
       {% endif %}
     </div>
   </article>
@@ -256,6 +236,55 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     </div>
   </article>
 
+  <article class="tile tile--socials">
+    <div class="tile-inner">
+      <header class="tile-head">
+        <h2 class="tile-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path></svg>
+          Socials
+        </h2>
+      </header>
+      <ul class="social-list">
+        {% for link in life.socials.links %}
+          {% assign slug = link.label | downcase %}
+          <li>
+            <a class="social-link social-link--{{ slug }}" href="{{ link.url }}"{% unless link.url contains "mailto:" %} target="_blank"{% endunless %} rel="noopener" aria-label="{{ link.label }} — {{ link.handle }}" title="{{ link.label }} · {{ link.handle }}" data-tooltip="{{ link.label }} · {{ link.handle }}">
+              {% if slug == "x" %}
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.9 2H22l-7.6 8.7L23 22h-6.8l-5.3-7-6.1 7H1.7l8.2-9.4L1 2h6.9l4.8 6.4L18.9 2Zm-1.2 18h1.9L6.4 3.9H4.4L17.7 20Z"/></svg>
+              {% elsif slug == "github" %}
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.8a10.4 10.4 0 0 0-3.3 20.2c.5.1.7-.2.7-.5v-2.1c-2.9.6-3.5-1.2-3.5-1.2-.5-1.2-1.2-1.5-1.2-1.5-.9-.7.1-.7.1-.7 1 .1 1.6 1.1 1.6 1.1.9 1.6 2.5 1.1 3.1.9.1-.7.4-1.1.7-1.4-2.3-.3-4.8-1.2-4.8-5.2 0-1.2.4-2.1 1.1-2.8-.1-.3-.5-1.4.1-2.9 0 0 .9-.3 2.9 1.1a10 10 0 0 1 5.2 0c2-1.4 2.9-1.1 2.9-1.1.6 1.5.2 2.6.1 2.9.7.7 1.1 1.6 1.1 2.8 0 4-2.5 4.9-4.8 5.2.4.4.7 1.1.7 2.2v3.2c0 .3.2.6.7.5A10.4 10.4 0 0 0 12 1.8Z"/></svg>
+              {% elsif slug == "linkedin" %}
+                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.98 3.5A2.5 2.5 0 1 1 5 8.5a2.5 2.5 0 0 1 0-5ZM2.5 10h5v11.5h-5V10Zm7.5 0h4.8v1.6h.1c.7-1.2 2.3-2 4.2-2 4 0 4.4 2.4 4.4 6v5.9h-5V16c0-1.5-.2-3.1-2-3.1s-2.2 1.3-2.2 3v5.6h-5V10Z"/></svg>
+              {% else %}
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"></rect><path d="m3 6 9 7 9-7"></path></svg>
+              {% endif %}
+            </a>
+          </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </article>
+
+  <article class="tile tile--photos">
+    <div class="tile-inner tile-inner--media">
+      <header class="tile-head tile-head--overlay">
+        <h2 class="tile-label">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h3l1.5-2h7L17 7h3a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"></path><circle cx="12" cy="13" r="3.5"></circle></svg>
+          Photos
+        </h2>
+        <a class="tile-chip chip-link" href="{{ '/photos/' | relative_url }}">{{ site.data.photos | size }} photos <span aria-hidden="true">&#8599;</span></a>
+      </header>
+      {% if featured_photo %}
+      <a class="photos-feature" href="{{ '/photos/' | relative_url }}" aria-label="View the photos gallery: {{ featured_photo.caption | escape }}">
+        <img src="{{ featured_photo.src | relative_url }}" alt="{{ featured_photo.alt | escape }}" loading="eager" decoding="async">
+        <span class="photos-feature-caption">{{ featured_photo.caption }}</span>
+      </a>
+      {% endif %}
+    </div>
+  </article>
+
+
+
   <article class="tile tile--reading{% if life.reading.sample %} tile--unconnected{% endif %}">
     <div class="tile-inner">
       <header class="tile-head">
@@ -290,34 +319,6 @@ description: "A small window into Siddharth's days — fitness, lifting, reading
     </div>
   </article>
 
-  <article class="tile tile--socials">
-    <div class="tile-inner">
-      <header class="tile-head">
-        <h2 class="tile-label">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"></circle><path d="M16 8v5a3 3 0 0 0 6 0v-1a10 10 0 1 0-4 8"></path></svg>
-          Socials
-        </h2>
-      </header>
-      <ul class="social-list">
-        {% for link in life.socials.links %}
-          {% assign slug = link.label | downcase %}
-          <li>
-            <a class="social-link social-link--{{ slug }}" href="{{ link.url }}"{% unless link.url contains "mailto:" %} target="_blank"{% endunless %} rel="noopener" aria-label="{{ link.label }} — {{ link.handle }}" title="{{ link.label }} · {{ link.handle }}" data-tooltip="{{ link.label }} · {{ link.handle }}">
-              {% if slug == "x" %}
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M18.9 2H22l-7.6 8.7L23 22h-6.8l-5.3-7-6.1 7H1.7l8.2-9.4L1 2h6.9l4.8 6.4L18.9 2Zm-1.2 18h1.9L6.4 3.9H4.4L17.7 20Z"/></svg>
-              {% elsif slug == "github" %}
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 1.8a10.4 10.4 0 0 0-3.3 20.2c.5.1.7-.2.7-.5v-2.1c-2.9.6-3.5-1.2-3.5-1.2-.5-1.2-1.2-1.5-1.2-1.5-.9-.7.1-.7.1-.7 1 .1 1.6 1.1 1.6 1.1.9 1.6 2.5 1.1 3.1.9.1-.7.4-1.1.7-1.4-2.3-.3-4.8-1.2-4.8-5.2 0-1.2.4-2.1 1.1-2.8-.1-.3-.5-1.4.1-2.9 0 0 .9-.3 2.9 1.1a10 10 0 0 1 5.2 0c2-1.4 2.9-1.1 2.9-1.1.6 1.5.2 2.6.1 2.9.7.7 1.1 1.6 1.1 2.8 0 4-2.5 4.9-4.8 5.2.4.4.7 1.1.7 2.2v3.2c0 .3.2.6.7.5A10.4 10.4 0 0 0 12 1.8Z"/></svg>
-              {% elsif slug == "linkedin" %}
-                <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M4.98 3.5A2.5 2.5 0 1 1 5 8.5a2.5 2.5 0 0 1 0-5ZM2.5 10h5v11.5h-5V10Zm7.5 0h4.8v1.6h.1c.7-1.2 2.3-2 4.2-2 4 0 4.4 2.4 4.4 6v5.9h-5V16c0-1.5-.2-3.1-2-3.1s-2.2 1.3-2.2 3v5.6h-5V10Z"/></svg>
-              {% else %}
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2.5" y="4.5" width="19" height="15" rx="2.5"></rect><path d="m3 6 9 7 9-7"></path></svg>
-              {% endif %}
-            </a>
-          </li>
-        {% endfor %}
-      </ul>
-    </div>
-  </article>
 
   <article class="tile tile--uses">
     <div class="tile-inner">

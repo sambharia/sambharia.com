@@ -2751,8 +2751,8 @@ class RepoIntegrationTests(unittest.TestCase):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         desktop = re.search(r"\.tile--weather\s*\{([^}]*)\}", scss)
         self.assertIsNotNone(desktop)
-        self.assertRegex(desktop.group(1), r"grid-column:\s*span 1")
-        self.assertRegex(desktop.group(1), r"grid-row:\s*span 2")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*4")
+        self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 2")
         for banned in ["life.weather.city", "latitude", "longitude", "geolocation"]:
             self.assertNotIn(banned, tile.lower())
 
@@ -2808,8 +2808,8 @@ class RepoIntegrationTests(unittest.TestCase):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         desktop = re.search(r"\.tile--location\s*\{([^}]*)\}", scss)
         self.assertIsNotNone(desktop)
-        self.assertRegex(desktop.group(1), r"grid-column:\s*span 2")
-        self.assertRegex(desktop.group(1), r"grid-row:\s*span 4")
+        self.assertRegex(desktop.group(1), r"grid-column:\s*1 / span 2")
+        self.assertRegex(desktop.group(1), r"grid-row:\s*1 / span 4")
 
     def test_location_map_svg_is_valid_xml_for_browsers(self):
         import xml.etree.ElementTree as ET
@@ -3244,9 +3244,8 @@ class RepoIntegrationTests(unittest.TestCase):
     def test_life_grid_is_responsive_and_ready_for_more_tiles(self):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
         bento = re.search(r"\.bento \{(.*?)\}", scss, re.DOTALL).group(1)
-        # Dense mosaic: 4 columns desktop, 3 tablet, 2 on phones (ADR 0007).
+        # Composed mosaic: 4 columns desktop, 3 tablet, 2 on phones (ADR 0007).
         self.assertIn("repeat(4", bento)
-        self.assertIn("grid-auto-flow: row dense", bento)
         self.assertIn("grid-auto-rows: 80px", bento)
         self.assertIn("overflow-x", scss)
 
@@ -3256,15 +3255,52 @@ class RepoIntegrationTests(unittest.TestCase):
         self.assertIn("grid-template-columns: repeat(2", mobile)
         self.assertNotIn("grid-template-columns: 1fr", mobile)
 
-        # Every one of the 14 tiles keeps an explicit span on the mosaic.
+        # Desktop uses explicit placement, not zig-zag dense packing.
+        desktop = scss.split("@media (max-width: 1100px)", 1)[0]
+        self.assertNotIn("grid-auto-flow: row dense", bento)
         for cls in [
             "location", "fitness", "weather", "music", "photos", "shipping",
             "lifting", "reading", "socials", "uses", "blog", "x", "site", "theme",
         ]:
-            block = re.search(r"\.tile--" + cls + r"\s*\{([^}]*)\}", scss)
-            self.assertIsNotNone(block, f"tile--{cls} has no mosaic span")
-            self.assertIn("grid-column: span", block.group(1))
-            self.assertIn("grid-row: span", block.group(1))
+            block = re.search(r"\.tile--" + cls + r"\s*\{([^}]*)\}", desktop)
+            self.assertIsNotNone(block, f"tile--{cls} has no desktop placement")
+            self.assertIn("grid-column:", block.group(1))
+            self.assertIn("grid-row:", block.group(1))
+
+    def test_desktop_mosaic_has_no_tile_overlaps_or_zigzag(self):
+        # Tile bands must form clean rows, never the ragged dense-pack layout.
+        scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
+        desktop = scss.split("@media (min-width: 1600px)", 1)[0]
+        occupied = {}
+        for match in re.finditer(
+            r"\.tile--(\w+)\s*\{\s*grid-column:\s*([^;]+);\s*grid-row:\s*([^;]+);\s*\}",
+            desktop,
+        ):
+            name, col, row = match.groups()
+            col_start, col_span = self._grid_track(col)
+            row_start, row_span = self._grid_track(row)
+            for r in range(row_start, row_start + row_span):
+                for c in range(col_start, col_start + col_span):
+                    self.assertNotIn((r, c), occupied, f"tile--{name} overlaps {occupied.get((r, c))}")
+                    occupied[(r, c)] = name
+        self.assertEqual(max((r for r, _ in occupied), default=0), 12)
+        # All 14 tiles are placed, and the last row is full (no trailing gap).
+        self.assertEqual(len(set(occupied.values())), 14)
+        # Every row of the composition is fully covered: a true rectangle,
+        # with no empty holes anywhere, not just at the bottom edge.
+        for row in range(1, 13):
+            self.assertEqual(
+                {c for (r, c) in occupied if r == row},
+                {1, 2, 3, 4},
+                f"row {row} has an empty cell",
+            )
+
+    @staticmethod
+    def _grid_track(value):
+        parts = [p.strip() for p in value.split("/")]
+        start = int(parts[0])
+        span = int(parts[1].replace("span", "").strip()) if len(parts) > 1 else 1
+        return start, span
 
     def test_setup_assets_exist(self):
         root = self.ROOT
@@ -3393,12 +3429,15 @@ class RepoIntegrationTests(unittest.TestCase):
 
     def test_content_tiles_fit_the_bento_grid(self):
         scss = (self.ROOT / "_sass/_life.scss").read_text(encoding="utf-8")
-        # Small content tiles occupy one compact cell of the mosaic.
-        for cls in ("uses", "socials", "blog", "reading", "weather", "x", "site", "theme"):
-            block = re.search(r"\.tile--" + cls + r"\s*\{([^}]*)\}", scss)
-            self.assertIsNotNone(block, f"tile--{cls} has no desktop grid span")
-            self.assertRegex(block.group(1), r"grid-column:\s*span 1")
-            self.assertRegex(block.group(1), r"grid-row:\s*span 2")
+        # Small content tiles occupy one column on desktop.
+        desktop = scss.split("@media (min-width: 1600px)", 1)[0]
+        for cls in ("uses", "socials", "blog", "reading", "weather", "x", "theme"):
+            block = re.search(r"\.tile--" + cls + r"\s*\{([^}]*)\}", desktop)
+            self.assertIsNotNone(block, f"tile--{cls} has no desktop placement")
+            col_start, col_span = self._grid_track(
+                block.group(1).split("grid-column:")[1].split(";")[0].strip()
+            )
+            self.assertEqual(col_span, 1, f"tile--{cls} spans more than one column")
 
         for cls in (".uses-list", ".social-list", ".blog-title"):
             self.assertIn(cls, scss)

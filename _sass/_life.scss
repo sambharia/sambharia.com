@@ -216,7 +216,6 @@ body.life-body {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-auto-rows: 80px;
-  grid-auto-flow: row dense;
   gap: 12px;
 }
 
@@ -303,21 +302,27 @@ body.life-body {
   transition-duration: 0.12s;
 }
 
-// Tile spans.
-.tile--location { grid-column: span 2; grid-row: span 4; }
-.tile--fitness { grid-column: span 1; grid-row: span 3; }
-.tile--weather { grid-column: span 1; grid-row: span 2; }
-.tile--music { grid-column: span 1; grid-row: span 3; }
-.tile--photos { grid-column: span 1; grid-row: span 4; }
-.tile--shipping { grid-column: span 2; grid-row: span 3; }
-.tile--lifting { grid-column: span 1; grid-row: span 3; }
-.tile--reading { grid-column: span 1; grid-row: span 2; }
-.tile--socials { grid-column: span 1; grid-row: span 2; }
-.tile--uses { grid-column: span 1; grid-row: span 2; }
-.tile--blog { grid-column: span 1; grid-row: span 2; }
-.tile--x { grid-column: span 1; grid-row: span 2; }
-.tile--site { grid-column: span 1; grid-row: span 2; }
-.tile--theme { grid-column: span 1; grid-row: span 2; }
+// Explicit, even mosaic rows (no dense packing): every band has a straight
+// top and bottom edge, like ana.sh's composed grid. See _pages/life.md order.
+.tile--location { grid-column: 1 / span 2; grid-row: 1 / span 4; }
+.tile--fitness { grid-column: 3; grid-row: 1 / span 4; }
+.tile--weather { grid-column: 4; grid-row: 1 / span 2; }
+.tile--music { grid-column: 4; grid-row: 3 / span 4; }
+
+.tile--shipping { grid-column: 1 / span 2; grid-row: 5 / span 2; }
+.tile--lifting { grid-column: 3; grid-row: 5 / span 3; }
+.tile--socials { grid-column: 4; grid-row: 7 / span 2; }
+
+// The composition tiles the plane: every 4-column band is fully occupied,
+// so there are no empty holes and no ragged right or bottom edges.
+.tile--photos { grid-column: 1; grid-row: 7 / span 4; }
+.tile--reading { grid-column: 2; grid-row: 7 / span 2; }
+.tile--uses { grid-column: 2; grid-row: 9 / span 2; }
+.tile--blog { grid-column: 3; grid-row: 8 / span 3; }
+.tile--x { grid-column: 4; grid-row: 9 / span 4; }
+
+.tile--site { grid-column: 2 / span 2; grid-row: 11 / span 2; }
+.tile--theme { grid-column: 1; grid-row: 11 / span 2; }
 
 // ---------------------------------------------------------------------------
 // Tile typography & shared pieces
@@ -582,9 +587,10 @@ a.chip-link:visited {
 // ---------------------------------------------------------------------------
 
 .fitness-rings {
-  width: min(100%, 138px);
-  margin: 2px auto 0;
+  width: min(100%, 144px);
+  margin: 4px auto 0;
   aspect-ratio: 1;
+  flex-shrink: 0;
 }
 
 .fitness-rings-svg {
@@ -616,11 +622,11 @@ a.chip-link:visited {
   align-items: baseline;
   justify-content: center;
   flex-wrap: wrap;
-  gap: 4px 7px;
-  margin-top: 4px;
+  gap: 2px 7px;
+  margin-top: 10px;
 
   strong {
-    font-size: 1.35rem;
+    font-size: 1.5rem;
     font-weight: 640;
     letter-spacing: -0.04em;
     font-variant-numeric: tabular-nums;
@@ -640,6 +646,7 @@ a.chip-link:visited {
 
 .fitness-steps-label {
   flex-basis: 100%;
+  margin-top: 3px;
   text-align: center;
   font-size: 0.66rem;
   color: var(--ink-muted);
@@ -649,15 +656,17 @@ a.chip-link:visited {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  gap: 4px 10px;
+  gap: 6px 12px;
   margin-top: auto;
-  font-size: 0.64rem;
+  padding-top: 14px;
+  padding-bottom: 2px;
+  font-size: 0.66rem;
   color: var(--ink-soft);
 
   > span {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
     white-space: nowrap;
   }
 }
@@ -739,7 +748,7 @@ a.chip-link:visited {
   position: relative;
   display: flex;
   justify-content: center;
-  margin-top: 4px;
+  margin-top: 6px;
   flex-shrink: 0;
 }
 
@@ -749,8 +758,8 @@ a.chip-link:visited {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 104px;
-  height: 104px;
+  width: 108px;
+  height: 108px;
   margin: 0;
   padding: 0;
   overflow: hidden;
@@ -785,7 +794,8 @@ a.chip-link:visited {
     #27272f 2px 3px,
     #141419 3px 5px
   );
-  transform: translate(-10%, -50%);
+  // Vinyl sits just behind the right edge of the sleeve.
+  transform: translate(6%, -50%);
   transition: transform 0.45s cubic-bezier(0.2, 1.2, 0.3, 1);
 
   &::before,
@@ -808,12 +818,12 @@ a.chip-link:visited {
 }
 
 @media (hover: hover) {
-  .tile--music:hover .vinyl { transform: translate(10%, -50%); }
+  .tile--music:hover .vinyl { transform: translate(22%, -50%); }
 }
 
 .tile--music.is-preview-playing .vinyl {
   animation: life-spin 5s linear infinite;
-  transform: translate(10%, -50%);
+  transform: translate(22%, -50%);
 }
 
 .album-cover {
@@ -858,7 +868,7 @@ a.chip-link:visited {
 
 .album-glyph { font-size: 1.8rem; color: rgba(255, 255, 255, 0.92); }
 
-.music-info { min-width: 0; margin-top: 8px; text-align: center; }
+.music-info { min-width: 0; margin-top: 12px; text-align: center; flex-shrink: 0; }
 
 .music-preview-note {
   margin: 5px 0 0;
@@ -871,9 +881,9 @@ a.chip-link:visited {
 
 .music-title {
   margin: 0;
-  font-size: 0.9rem;
+  font-size: 0.92rem;
   font-weight: 600;
-  line-height: 1.25;
+  line-height: 1.3;
   letter-spacing: -0.02em;
   color: var(--ink);
 
@@ -884,7 +894,7 @@ a.chip-link:visited {
 }
 
 .music-artist {
-  margin: 4px 0 0;
+  margin: 5px 0 0;
   font-size: 0.72rem;
   color: var(--ink-muted);
   overflow: hidden;
@@ -911,11 +921,12 @@ a.recent-track-link:visited {
 
 .music-recent {
   margin-top: auto;
-  padding-top: 10px;
+  padding-top: 12px;
+  padding-bottom: 2px;
   border-top: 1px solid var(--border);
   min-height: 0;
 
-  .mini-label { display: block; margin-bottom: 6px; }
+  .mini-label { display: block; margin-bottom: 8px; }
 }
 
 .recent-list {
@@ -925,9 +936,10 @@ a.recent-track-link:visited {
   margin: 0;
   padding: 0;
   list-style: none;
-  // ana.sh-style compact tile: the on-repeat shelf is capped, never clipped.
+  // Compact tile: cap the on-repeat shelf to whole rows, never half-clipped.
   flex-shrink: 1;
   min-height: 0;
+  max-height: 88px;
   overflow: hidden;
 
   li { margin: 0; min-width: 0; flex-shrink: 0; }
@@ -1032,16 +1044,8 @@ a.recent-track-link:visited {
 // Shipping — contribution heatmap.
 // ---------------------------------------------------------------------------
 
-.shipping-main {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 8px;
-}
-
 .contribution-wrap {
   min-width: 0;
-  margin-top: 4px;
   overflow-x: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
@@ -1050,17 +1054,21 @@ a.recent-track-link:visited {
 .contribution-graph {
   display: grid;
   grid-auto-flow: column;
-  grid-template-rows: repeat(7, 8px);
-  grid-auto-columns: 8px;
+  grid-template-rows: repeat(7, 1fr);
+  grid-auto-columns: 1fr;
   gap: 2px;
-  width: max-content;
+  width: 100%;
+  height: 62px;
   padding: 2px 1px;
+  box-sizing: border-box;
 }
 
 .contribution-day {
   position: relative;
-  width: 8px;
-  height: 8px;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
   padding: 0;
   border: 0;
   border-radius: 2px;
@@ -1078,29 +1086,26 @@ a.recent-track-link:visited {
 .contribution-caption {
   display: flex;
   justify-content: space-between;
-  margin: 4px 0 0;
+  margin: 4px 0 2px;
   font-size: 0.6rem;
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
 
-.shipping-msg {
-  margin: auto 0 0;
-  overflow: hidden;
-  font-size: 0.74rem;
-  color: var(--ink-soft);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.tile--shipping .tile-inner {
+  justify-content: flex-start;
 }
 
-.shipping-latest {
-  margin: 0;
-  overflow: hidden;
-  font-family: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
-  font-size: 0.64rem;
-  color: var(--ink-muted);
-  text-overflow: ellipsis;
-  white-space: nowrap;
+.contribution-wrap {
+  margin-top: auto;
+}
+
+.shipping-main {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+  margin-top: 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -1294,13 +1299,14 @@ a.recent-track-link:visited {
 
 .social-list {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
+  grid-template-columns: repeat(2, 48px);
+  gap: 12px;
   flex: 1;
   align-content: center;
+  justify-content: center;
   justify-items: center;
   margin: 0;
-  padding: 0;
+  padding: 0 0 4px;
   list-style: none;
 
   li { margin: 0; }
@@ -1311,10 +1317,10 @@ a.recent-track-link:visited {
   display: flex;
   align-items: center;
   justify-content: center;
-  width: 44px;
-  height: 44px;
+  width: 48px;
+  height: 48px;
   border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
+  border-radius: 13px;
   background: var(--surface-2);
   color: #ffffff;
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.2);
@@ -1346,7 +1352,9 @@ a.recent-track-link:visited {
 
 .uses-list {
   display: flex;
+  flex: 1;
   flex-direction: column;
+  justify-content: center;
   gap: 8px;
   margin: 0;
   padding: 0;
@@ -1486,20 +1494,28 @@ a.recent-track-link:visited {
 // Theme tile
 // ---------------------------------------------------------------------------
 
+// Small, content-light tiles keep their body visually centered between the
+// label and the bottom edge instead of drifting.
+.tile--theme .tile-inner,
+.tile--socials .tile-inner,
+.tile--uses .tile-inner {
+  justify-content: space-between;
+}
+
 .theme-body {
   display: flex;
+  flex: 1;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: auto;
-  margin-bottom: auto;
+  padding: 0 2px 6px;
 }
 
 .theme-state {
   margin: 0;
-  font-size: 1.25rem;
+  font-size: 1.35rem;
   font-weight: 600;
-  line-height: 1.05;
+  line-height: 1;
   letter-spacing: -0.04em;
   color: var(--ink);
 }
@@ -1583,7 +1599,7 @@ a.recent-track-link:visited {
 }
 
 @keyframes life-spin {
-  to { transform: translate(10%, -50%) rotate(360deg); }
+  to { transform: translate(22%, -50%) rotate(360deg); }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1612,12 +1628,29 @@ a.recent-track-link:visited {
   .bento {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     grid-auto-rows: 78px;
+    grid-auto-flow: row dense;
     gap: 10px;
   }
 
-  .tile--location { grid-column: span 2; grid-row: span 4; }
-  .tile--photos { grid-column: span 1; grid-row: span 4; }
-  .tile--shipping { grid-column: span 2; grid-row: span 3; }
+  // Below the 4-column desktop composition, tiles flow by span again.
+  .bento .tile { grid-column: auto; grid-row: auto; }
+  .tile--location { grid-column: span 2 !important; grid-row: span 4 !important; }
+  .tile--fitness,
+  .tile--music,
+  .tile--photos { grid-row: span 4 !important; }
+  .tile--lifting { grid-row: span 3 !important; }
+  .tile--weather,
+  .tile--reading,
+  .tile--socials,
+  .tile--uses,
+  .tile--blog,
+  .tile--x,
+  .tile--site,
+  .tile--theme { grid-row: span 2 !important; }
+  .tile--shipping { grid-column: span 2 !important; grid-row: span 2 !important; }
+
+  .social-list { gap: 8px; }
+  .social-link { width: 44px; height: 44px; }
 }
 
 @media (max-width: 760px) {
@@ -1636,21 +1669,26 @@ a.recent-track-link:visited {
     gap: 8px;
   }
 
-  .tile-inner { padding: 11px; border-radius: 11px; }
+  .tile-inner { padding: 11px; border-radius: 11px; gap: 8px; }
   .tile-inner--media,
   .tile--photos .tile-inner { padding: 5px; }
 
-  .tile--location { grid-column: span 2; grid-row: span 3; }
-  .tile--photos { grid-column: span 1; grid-row: span 3; }
-  .tile--music { grid-column: span 1; grid-row: span 3; }
-  .tile--fitness { grid-column: span 1; grid-row: span 3; }
-  .tile--shipping { grid-column: span 2; grid-row: span 3; }
-  .tile--lifting { grid-column: span 1; grid-row: span 3; }
+  .tile--location { grid-column: span 2 !important; grid-row: span 3 !important; }
+  .tile--photos { grid-row: span 3 !important; }
+  .tile--site { grid-column: span 1 !important; grid-row: span 2 !important; }
+  .tile--shipping { grid-column: span 2 !important; grid-row: span 2 !important; }
 
   .fitness-rings { width: min(100%, 108px); }
   .album-sleeve { width: 88px; height: 88px; }
   .vinyl { width: 78px; height: 78px; }
-  .social-link { width: 40px; height: 40px; }
+  .recent-list { max-height: 66px; }
+  .music-info { margin-top: 8px; }
+  .music-recent { padding-top: 10px; }
+  .music-recent .mini-label { margin-bottom: 6px; }
+  .uses-list { gap: 4px; }
+  .use-kind { display: none; }
+  .social-list { gap: 10px; padding-bottom: 0; }
+  .social-link { width: 40px; height: 40px; border-radius: 11px; }
   .location-city { font-size: 0.76rem; padding: 7px 11px; }
   .tile-head--overlay { top: 10px; left: 10px; right: 10px; }
 }

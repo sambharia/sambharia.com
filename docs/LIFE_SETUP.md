@@ -14,11 +14,12 @@ involved. Publication is hybrid:
   for every tile contract.
 
 The page itself is a flat, compact mosaic (ADR 0007): no hero heading, no
-animated background, a dense 4/3/2-column grid with mixed tile spans, and
-ana.sh-style tile motion (mouse 3D tilt, hover scale, touch press). Tiles show
-only their signature element(s); the snapshots keep the full data. Socials is
-a 2×2 app-icon grid whose handles live in the accessible name and tooltip.
-Motion is disabled under `prefers-reduced-motion`, and there is no tile sound.
+animated background, a 4/3/2-column grid whose desktop rows are fully covered
+(true rectangles, no holes), and ana.sh-style tile motion (mouse 3D tilt,
+hover scale, touch press). Tiles show only their signature element(s); the
+snapshots keep the full data. Socials is a 2×2 app-icon grid whose handles
+live in the accessible name and tooltip. Motion is disabled under
+`prefers-reduced-motion`, and there is no tile sound.
 
 Everything secret lives outside the repo in `~/.config/life-sync/` (directory
 mode `700`, files mode `600`). Never paste cookies, tokens, service-account
@@ -166,7 +167,12 @@ repeat**, not “last played”: this public view is not chronological history.
 It publishes the visible tracks, artists, albums, artwork, and links. Keep
 that profile shelf public for updates; making it private leaves the last
 snapshot in place. The album cover is also a click-to-play/pause button for
-a 30-second public iTunes preview when available (never autoplay).
+a 30-second public iTunes preview when available (never autoplay). Each sync
+also caches the current public track artwork to
+`assets/images/life/listening-art.jpg`; the tile serves that local JPEG first
+and only falls back to the public URL if the asset is missing, so the tile
+never renders a blank cover while the CDN is slow. The cached artwork is a
+sync-owned asset in the same allowlist as the Reading cover.
 
 Listening is **public-only**. Do not save YouTube Music cookies or configure
 private-history fallback for this tile; private history is not an approved

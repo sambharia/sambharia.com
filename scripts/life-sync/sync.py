@@ -979,7 +979,7 @@ SYNC_OWNED_DATA_FILES = frozenset(
     }
 )
 SYNC_OWNED_ASSET_PATTERN = re.compile(
-    r"assets/images/life/book-cover\.(?:jpg|jpeg|png|webp)"
+    r"assets/images/life/(?:book-cover\.(?:jpg|jpeg|png|webp)|listening-art\.jpg)"
 )
 
 
@@ -1202,6 +1202,10 @@ def main(argv=None) -> int:
         # Public Songs on repeat only; never fall back to private history.
         if media_sync.sync_public_listening(config, data_dir, now):
             changed.append(data_dir / "music.json")
+            # The cached public Listening artwork is a sync-owned asset too.
+            art_path = repo / "assets/images/life/listening-art.jpg"
+            if art_path.exists():
+                changed.append(art_path)
 
     if not args.skip_shipping:
         graph_path = data_dir / "contributions.json"
