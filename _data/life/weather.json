@@ -1,14 +1,14 @@
 {
   "sample": false,
   "source": "open_meteo",
-  "temperature_c": 19,
+  "temperature_c": 18,
   "feels_like_c": 19,
-  "humidity_pct": 83,
+  "humidity_pct": 86,
   "precipitation_mm": 0.0,
   "wind_kph": 10,
-  "weather_code": 2,
-  "condition": "Partly cloudy",
+  "weather_code": 3,
+  "condition": "Overcast",
   "is_day": false,
-  "observed_at": "2026-12-23T00:15+05:30",
-  "updated_at": "2026-12-23T00:16:22+05:30"
+  "observed_at": "2026-12-23T01:15+05:30",
+  "updated_at": "2026-12-23T01:16:41+05:30"
 }
