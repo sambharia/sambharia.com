@@ -1,21 +1,21 @@
 {
   "sample": false,
-  "today": 200,
-  "today_active_energy_kcal": 0,
-  "today_distance_km": 0.2,
-  "today_date": "2026-12-21",
+  "today": 400,
+  "today_active_energy_kcal": 10,
+  "today_distance_km": 0.3,
+  "today_date": "2026-12-22",
   "goals": {
     "steps": 10000,
     "active_energy_kcal": 500,
     "distance_km": 8.0
   },
   "goal_progress_pct": {
-    "steps": 2,
-    "active_energy_kcal": 0,
-    "distance_km": 3
+    "steps": 4,
+    "active_energy_kcal": 2,
+    "distance_km": 4
   },
-  "vs_yesterday_pct": 0,
-  "today_index": 0,
+  "vs_yesterday_pct": 100,
+  "today_index": 1,
   "week": [
     {
       "day": "M",
@@ -26,7 +26,10 @@
     },
     {
       "day": "T",
-      "date": "2026-12-22"
+      "date": "2026-12-22",
+      "value": 400,
+      "active_energy_kcal": 10,
+      "distance_km": 0.3
     },
     {
       "day": "W",
@@ -50,13 +53,12 @@
     }
   ],
   "week_peaks": {
-    "steps": 200,
-    "active_energy_kcal": 1,
+    "steps": 400,
+    "active_energy_kcal": 10,
     "distance_km": 1
   },
-  "streak_days": 1,
+  "streak_days": 2,
   "history": {
-    "2026-10-22": 6400,
     "2026-10-23": 3600,
     "2026-10-24": 4000,
     "2026-10-25": 9400,
@@ -115,10 +117,10 @@
     "2026-12-17": 4100,
     "2026-12-18": 4200,
     "2026-12-19": 600,
-    "2026-12-21": 200
+    "2026-12-21": 200,
+    "2026-12-22": 400
   },
   "active_energy_history": {
-    "2026-10-22": 380,
     "2026-10-23": 520,
     "2026-10-24": 90,
     "2026-10-25": 240,
@@ -177,10 +179,10 @@
     "2026-12-17": 300,
     "2026-12-18": 250,
     "2026-12-19": 10,
-    "2026-12-21": 0
+    "2026-12-21": 0,
+    "2026-12-22": 10
   },
   "distance_history": {
-    "2026-10-22": 3.9,
     "2026-10-23": 2.3,
     "2026-10-24": 2.4,
     "2026-10-25": 6.0,
@@ -239,7 +241,8 @@
     "2026-12-17": 2.9,
     "2026-12-18": 3.0,
     "2026-12-19": 0.4,
-    "2026-12-21": 0.2
+    "2026-12-21": 0.2,
+    "2026-12-22": 0.3
   },
-  "updated_at": "2026-12-21T12:34:53+05:30"
+  "updated_at": "2026-12-22T14:42:21+05:30"
 }
