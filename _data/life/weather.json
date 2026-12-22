@@ -1,14 +1,14 @@
 {
   "sample": false,
   "source": "open_meteo",
-  "temperature_c": 26,
-  "feels_like_c": 24,
-  "humidity_pct": 40,
+  "temperature_c": 24,
+  "feels_like_c": 23,
+  "humidity_pct": 45,
   "precipitation_mm": 0.0,
-  "wind_kph": 13,
+  "wind_kph": 12,
   "weather_code": 0,
   "condition": "Clear sky",
-  "is_day": true,
-  "observed_at": "2026-12-22T17:45+05:30",
-  "updated_at": "2026-12-22T17:52:42+05:30"
+  "is_day": false,
+  "observed_at": "2026-12-22T18:45+05:30",
+  "updated_at": "2026-12-22T18:52:58+05:30"
 }
