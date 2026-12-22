@@ -3,12 +3,12 @@
   "source": "open_meteo",
   "temperature_c": 29,
   "feels_like_c": 28,
-  "humidity_pct": 25,
+  "humidity_pct": 27,
   "precipitation_mm": 0.0,
   "wind_kph": 12,
   "weather_code": 1,
   "condition": "Mostly clear",
   "is_day": true,
-  "observed_at": "2026-12-22T13:15+05:30",
-  "updated_at": "2026-12-22T13:18:09+05:30"
+  "observed_at": "2026-12-22T14:15+05:30",
+  "updated_at": "2026-12-22T14:18:20+05:30"
 }
