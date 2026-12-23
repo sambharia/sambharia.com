@@ -3,27 +3,23 @@
   "handle": "sambharia",
   "platform": "X",
   "period_days": 28,
-  "posts": 58,
-  "impressions": 15778,
-  "engagements": 1260,
-  "impressions_delta_pct": -67,
-  "engagements_delta_pct": -52,
-  "engagement_rate_pct": 8.0,
-  "likes": 232,
+  "posts": 61,
+  "impressions": 17635,
+  "engagements": 1323,
+  "impressions_delta_pct": -62,
+  "engagements_delta_pct": -49,
+  "engagement_rate_pct": 7.5,
+  "likes": 240,
   "retweets": 2,
   "replies": 31,
-  "bookmarks": 17,
+  "bookmarks": 21,
   "top_post": {
     "text": "i love what @mitsuhiko and @badlogicgames have been building with Pi and now Radius. but this launch video didn't do a good job of explaining what Pi Roam is.…",
     "url": "https://x.com/i/status/2135283661406949694",
-    "impressions": 4257,
-    "engagements": 138
+    "impressions": 4983,
+    "engagements": 169
   },
   "daily": [
-    {
-      "date": "2026-11-26",
-      "views": 0
-    },
     {
       "date": "2026-11-27",
       "views": 0
@@ -110,7 +106,7 @@
     },
     {
       "date": "2026-12-18",
-      "views": 763
+      "views": 765
     },
     {
       "date": "2026-12-19",
@@ -118,20 +114,24 @@
     },
     {
       "date": "2026-12-20",
-      "views": 898
+      "views": 903
     },
     {
       "date": "2026-12-21",
-      "views": 1750
+      "views": 1792
     },
     {
       "date": "2026-12-22",
-      "views": 5487
+      "views": 6423
     },
     {
       "date": "2026-12-23",
+      "views": 872
+    },
+    {
+      "date": "2026-12-24",
       "views": 0
     }
   ],
-  "updated_at": "2026-12-23T00:16:22+05:30"
+  "updated_at": "2026-12-24T00:39:42+05:30"
 }
