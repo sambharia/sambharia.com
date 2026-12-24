@@ -3,27 +3,23 @@
   "handle": "sambharia",
   "platform": "X",
   "period_days": 28,
-  "posts": 61,
-  "impressions": 17635,
-  "engagements": 1323,
-  "impressions_delta_pct": -62,
-  "engagements_delta_pct": -49,
-  "engagement_rate_pct": 7.5,
-  "likes": 240,
+  "posts": 62,
+  "impressions": 18512,
+  "engagements": 1342,
+  "impressions_delta_pct": -60,
+  "engagements_delta_pct": -48,
+  "engagement_rate_pct": 7.2,
+  "likes": 242,
   "retweets": 2,
-  "replies": 31,
+  "replies": 32,
   "bookmarks": 21,
   "top_post": {
     "text": "i love what @mitsuhiko and @badlogicgames have been building with Pi and now Radius. but this launch video didn't do a good job of explaining what Pi Roam is.…",
     "url": "https://x.com/i/status/2135283661406949694",
-    "impressions": 4983,
-    "engagements": 169
+    "impressions": 4998,
+    "engagements": 170
   },
   "daily": [
-    {
-      "date": "2026-11-27",
-      "views": 0
-    },
     {
       "date": "2026-11-28",
       "views": 700
@@ -34,7 +30,7 @@
     },
     {
       "date": "2026-11-30",
-      "views": 2905
+      "views": 2907
     },
     {
       "date": "2026-12-01",
@@ -78,7 +74,7 @@
     },
     {
       "date": "2026-12-11",
-      "views": 109
+      "views": 110
     },
     {
       "date": "2026-12-12",
@@ -102,11 +98,11 @@
     },
     {
       "date": "2026-12-17",
-      "views": 967
+      "views": 975
     },
     {
       "date": "2026-12-18",
-      "views": 765
+      "views": 775
     },
     {
       "date": "2026-12-19",
@@ -114,24 +110,28 @@
     },
     {
       "date": "2026-12-20",
-      "views": 903
+      "views": 914
     },
     {
       "date": "2026-12-21",
-      "views": 1792
+      "views": 1841
     },
     {
       "date": "2026-12-22",
-      "views": 6423
+      "views": 6514
     },
     {
       "date": "2026-12-23",
-      "views": 872
+      "views": 1529
     },
     {
       "date": "2026-12-24",
+      "views": 48
+    },
+    {
+      "date": "2026-12-25",
       "views": 0
     }
   ],
-  "updated_at": "2026-12-24T00:39:42+05:30"
+  "updated_at": "2026-12-25T00:20:47+05:30"
 }
