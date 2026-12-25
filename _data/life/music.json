@@ -25,20 +25,20 @@
       "art_url": "https://yt3.googleusercontent.com/0jEaU0OlA4m0EK5v58ouaXt2VJwqgKsKvvBHPBPZHPIiu2jcUkzxL4mcv9LKF6BLUdp5g2XFcyPZXjHd_A=w120-h120-l90-rj"
     },
     {
-      "title": "Human Nature",
-      "artist": "Michael Jackson",
-      "artist_url": "https://music.youtube.com/browse/UCoIOOL7QKuBhQHVKL8y7BEQ",
+      "title": "Am I Dreaming",
+      "artist": "Metro Boomin",
+      "artist_url": "https://music.youtube.com/browse/UCFYaIRiUe_1hvOtXu5IiBWQ",
       "duration": "",
-      "url": "https://music.youtube.com/watch?v=oqLpko9Gprs",
-      "art_url": "https://yt3.googleusercontent.com/URvHCfI2iyGAlAwqqBFeaFhU9DeKk_iuX40OIIIj8Zp0wIT3BVsJ2JRMwLLbUB9EZS7t7oDlMrI2S3OvGA=w120-h120-l90-rj"
+      "url": "https://music.youtube.com/watch?v=P-X-iHTe5PI",
+      "art_url": "https://yt3.googleusercontent.com/rra9ajpG50BoWyxszMpVqMAloA83Q1p3V4ryNrtDhAriAqvxyNAEAKU0KDs0JoxgDKoSsiWe_GDWong=w120-h120-l90-rj"
     },
     {
-      "title": "m y . l i f e",
-      "artist": "J. Cole",
-      "artist_url": "https://music.youtube.com/browse/UC0ajkOzj8xE3Gs3LHCE243A",
+      "title": "Tumblr Girls (feat. Christoph Andersson)",
+      "artist": "G-Eazy",
+      "artist_url": "https://music.youtube.com/browse/UC-gyn25H6GcaFDYEqvFVjHA",
       "duration": "",
-      "url": "https://music.youtube.com/watch?v=O_VL92mfXwQ",
-      "art_url": "https://yt3.googleusercontent.com/hFDL9kSJU1jLk2MAbTybueKos0-c_U8uV1n7BtqkGVKYcIgDJQP8dDwBQBbsZDxkhIhhWMIfCip_5-Y=w120-h120-l90-rj"
+      "url": "https://music.youtube.com/watch?v=Aa__yr-ieQ8",
+      "art_url": "https://yt3.googleusercontent.com/eJEUgTI-O1Lq4_2pbvZn3t06wMkOG67gBf641b5QLuUznbfC-lRkNqLrDzGsNk0qWgaBITW4BABzePY=w120-h120-l90-rj"
     }
   ],
   "artists_on_repeat": [
@@ -46,6 +46,11 @@
       "name": "J. Cole",
       "url": "https://music.youtube.com/browse/UC0ajkOzj8xE3Gs3LHCE243A",
       "detail": "2 hours"
+    },
+    {
+      "name": "A$AP Rocky",
+      "url": "https://music.youtube.com/browse/UCsfPXoStha2wqN8hB9dFR2g",
+      "detail": "1 hour"
     },
     {
       "name": "Travis Scott",
@@ -58,15 +63,10 @@
       "detail": "1 hour"
     },
     {
-      "name": "A$AP Rocky",
-      "url": "https://music.youtube.com/browse/UCsfPXoStha2wqN8hB9dFR2g",
-      "detail": "1 hour"
-    },
-    {
-      "name": "Kendrick Lamar",
-      "url": "https://music.youtube.com/browse/UCprAFmT0C6O4X0ToEXpeFTQ",
-      "detail": "50 minutes"
+      "name": "Dua Lipa",
+      "url": "https://music.youtube.com/browse/UCzVb0SIXp9q9PeKCcFjsBtA",
+      "detail": "57 minutes"
     }
   ],
-  "updated_at": "2026-12-23T14:18:26+05:30"
+  "updated_at": "2026-12-25T10:22:11+05:30"
 }
