@@ -3,30 +3,26 @@
   "handle": "sambharia",
   "platform": "X",
   "period_days": 28,
-  "posts": 63,
-  "impressions": 18601,
-  "engagements": 1346,
+  "posts": 61,
+  "impressions": 18070,
+  "engagements": 1323,
   "impressions_delta_pct": -57,
-  "engagements_delta_pct": -46,
-  "engagement_rate_pct": 7.2,
-  "likes": 242,
+  "engagements_delta_pct": -48,
+  "engagement_rate_pct": 7.3,
+  "likes": 240,
   "retweets": 2,
-  "replies": 32,
+  "replies": 30,
   "bookmarks": 21,
   "top_post": {
     "text": "i love what @mitsuhiko and @badlogicgames have been building with Pi and now Radius. but this launch video didn't do a good job of explaining what Pi Roam is.…",
     "url": "https://x.com/i/status/2135283661406949694",
-    "impressions": 5004,
+    "impressions": 5008,
     "engagements": 170
   },
   "daily": [
     {
-      "date": "2026-11-29",
-      "views": 0
-    },
-    {
       "date": "2026-11-30",
-      "views": 2908
+      "views": 2910
     },
     {
       "date": "2026-12-01",
@@ -78,7 +74,7 @@
     },
     {
       "date": "2026-12-13",
-      "views": 174
+      "views": 175
     },
     {
       "date": "2026-12-14",
@@ -98,7 +94,7 @@
     },
     {
       "date": "2026-12-18",
-      "views": 779
+      "views": 781
     },
     {
       "date": "2026-12-19",
@@ -106,23 +102,23 @@
     },
     {
       "date": "2026-12-20",
-      "views": 920
+      "views": 921
     },
     {
       "date": "2026-12-21",
-      "views": 1849
+      "views": 1859
     },
     {
       "date": "2026-12-22",
-      "views": 6531
+      "views": 6542
     },
     {
       "date": "2026-12-23",
-      "views": 1559
+      "views": 1566
     },
     {
       "date": "2026-12-24",
-      "views": 63
+      "views": 69
     },
     {
       "date": "2026-12-25",
@@ -130,8 +126,12 @@
     },
     {
       "date": "2026-12-26",
-      "views": 8
+      "views": 137
+    },
+    {
+      "date": "2026-12-27",
+      "views": 0
     }
   ],
-  "updated_at": "2026-12-26T00:43:21+05:30"
+  "updated_at": "2026-12-27T00:42:59+05:30"
 }

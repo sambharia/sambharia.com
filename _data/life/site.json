@@ -2,19 +2,15 @@
   "sample": false,
   "site": "sambharia.com",
   "period_days": 28,
-  "pageviews": 314,
+  "pageviews": 327,
   "visitors": 71,
-  "pageviews_delta_pct": 96,
-  "visitors_delta_pct": -38,
+  "pageviews_delta_pct": 107,
+  "visitors_delta_pct": -37,
   "top_page": {
     "path": "/life/",
-    "views": 110
+    "views": 111
   },
   "daily": [
-    {
-      "date": "2026-11-28",
-      "views": 0
-    },
     {
       "date": "2026-11-29",
       "views": 2
@@ -122,7 +118,11 @@
     {
       "date": "2026-12-25",
       "views": 6
+    },
+    {
+      "date": "2026-12-26",
+      "views": 13
     }
   ],
-  "updated_at": "2026-12-26T00:43:21+05:30"
+  "updated_at": "2026-12-27T00:42:59+05:30"
 }
