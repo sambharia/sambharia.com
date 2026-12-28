@@ -3,27 +3,23 @@
   "handle": "sambharia",
   "platform": "X",
   "period_days": 28,
-  "posts": 63,
-  "impressions": 18316,
-  "engagements": 1328,
-  "impressions_delta_pct": -56,
-  "engagements_delta_pct": -45,
-  "engagement_rate_pct": 7.3,
-  "likes": 242,
+  "posts": 57,
+  "impressions": 15562,
+  "engagements": 819,
+  "impressions_delta_pct": -65,
+  "engagements_delta_pct": -72,
+  "engagement_rate_pct": 5.3,
+  "likes": 140,
   "retweets": 2,
-  "replies": 31,
-  "bookmarks": 21,
+  "replies": 24,
+  "bookmarks": 15,
   "top_post": {
     "text": "i love what @mitsuhiko and @badlogicgames have been building with Pi and now Radius. but this launch video didn't do a good job of explaining what Pi Roam is.…",
     "url": "https://x.com/i/status/2135283661406949694",
-    "impressions": 5015,
+    "impressions": 5018,
     "engagements": 170
   },
   "daily": [
-    {
-      "date": "2026-12-01",
-      "views": 38
-    },
     {
       "date": "2026-12-02",
       "views": 684
@@ -62,7 +58,7 @@
     },
     {
       "date": "2026-12-11",
-      "views": 110
+      "views": 111
     },
     {
       "date": "2026-12-12",
@@ -98,23 +94,23 @@
     },
     {
       "date": "2026-12-20",
-      "views": 923
+      "views": 924
     },
     {
       "date": "2026-12-21",
-      "views": 1870
+      "views": 1871
     },
     {
       "date": "2026-12-22",
-      "views": 6557
+      "views": 6561
     },
     {
       "date": "2026-12-23",
-      "views": 1572
+      "views": 1574
     },
     {
       "date": "2026-12-24",
-      "views": 74
+      "views": 75
     },
     {
       "date": "2026-12-25",
@@ -122,16 +118,20 @@
     },
     {
       "date": "2026-12-26",
-      "views": 165
+      "views": 178
     },
     {
       "date": "2026-12-27",
-      "views": 179
+      "views": 218
     },
     {
       "date": "2026-12-28",
+      "views": 94
+    },
+    {
+      "date": "2026-12-29",
       "views": 0
     }
   ],
-  "updated_at": "2026-12-28T01:35:42+05:30"
+  "updated_at": "2026-12-29T00:52:56+05:30"
 }
