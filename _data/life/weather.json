@@ -1,14 +1,14 @@
 {
   "sample": false,
   "source": "open_meteo",
-  "temperature_c": 28,
-  "feels_like_c": 29,
-  "humidity_pct": 47,
+  "temperature_c": 24,
+  "feels_like_c": 25,
+  "humidity_pct": 68,
   "precipitation_mm": 0.0,
-  "wind_kph": 8,
+  "wind_kph": 12,
   "weather_code": 51,
   "condition": "Light drizzle",
-  "is_day": true,
-  "observed_at": "2026-12-29T15:45+05:30",
-  "updated_at": "2026-12-29T15:54:28+05:30"
+  "is_day": false,
+  "observed_at": "2026-12-29T18:45+05:30",
+  "updated_at": "2026-12-29T18:47:48+05:30"
 }
