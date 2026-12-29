@@ -5,10 +5,10 @@
   "feels_like_c": 20,
   "humidity_pct": 91,
   "precipitation_mm": 0.0,
-  "wind_kph": 11,
+  "wind_kph": 9,
   "weather_code": 3,
   "condition": "Overcast",
   "is_day": false,
-  "observed_at": "2026-12-29T05:15+05:30",
-  "updated_at": "2026-12-29T05:24:34+05:30"
+  "observed_at": "2026-12-29T06:15+05:30",
+  "updated_at": "2026-12-29T06:24:43+05:30"
 }
