@@ -4,10 +4,10 @@
   "platform": "X",
   "period_days": 28,
   "posts": 51,
-  "impressions": 14729,
+  "impressions": 14740,
   "engagements": 726,
-  "impressions_delta_pct": 10,
-  "engagements_delta_pct": -29,
+  "impressions_delta_pct": 53,
+  "engagements_delta_pct": -26,
   "engagement_rate_pct": 4.9,
   "likes": 119,
   "retweets": 2,
@@ -20,10 +20,6 @@
     "engagements": 170
   },
   "daily": [
-    {
-      "date": "2026-12-04",
-      "views": 612
-    },
     {
       "date": "2026-12-05",
       "views": 0
@@ -74,7 +70,7 @@
     },
     {
       "date": "2026-12-17",
-      "views": 975
+      "views": 976
     },
     {
       "date": "2026-12-18",
@@ -110,15 +106,15 @@
     },
     {
       "date": "2026-12-26",
-      "views": 193
+      "views": 196
     },
     {
       "date": "2026-12-27",
-      "views": 237
+      "views": 242
     },
     {
       "date": "2026-12-28",
-      "views": 131
+      "views": 133
     },
     {
       "date": "2026-12-29",
@@ -131,7 +127,11 @@
     {
       "date": "2026-12-31",
       "views": 0
+    },
+    {
+      "date": "2027-01-01",
+      "views": 0
     }
   ],
-  "updated_at": "2026-12-31T17:51:35+05:30"
+  "updated_at": "2027-01-01T01:20:11+05:30"
 }
