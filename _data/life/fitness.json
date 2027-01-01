@@ -1,8 +1,8 @@
 {
   "sample": false,
-  "today": 1600,
-  "today_active_energy_kcal": 40,
-  "today_distance_km": 1.3,
+  "today": 9600,
+  "today_active_energy_kcal": 290,
+  "today_distance_km": 7.1,
   "today_date": "2027-01-01",
   "goals": {
     "steps": 10000,
@@ -10,9 +10,9 @@
     "distance_km": 8.0
   },
   "goal_progress_pct": {
-    "steps": 16,
-    "active_energy_kcal": 8,
-    "distance_km": 16
+    "steps": 96,
+    "active_energy_kcal": 58,
+    "distance_km": 89
   },
   "vs_yesterday_pct": 0,
   "today_index": 4,
@@ -45,9 +45,9 @@
     {
       "day": "F",
       "date": "2027-01-01",
-      "value": 1600,
-      "active_energy_kcal": 40,
-      "distance_km": 1.3
+      "value": 9600,
+      "active_energy_kcal": 290,
+      "distance_km": 7.1
     },
     {
       "day": "S",
@@ -59,9 +59,9 @@
     }
   ],
   "week_peaks": {
-    "steps": 5500,
+    "steps": 9600,
     "active_energy_kcal": 490,
-    "distance_km": 4.0
+    "distance_km": 7.1
   },
   "streak_days": 1,
   "history": {
@@ -124,7 +124,7 @@
     "2026-12-28": 5500,
     "2026-12-29": 500,
     "2026-12-30": 4600,
-    "2027-01-01": 1600
+    "2027-01-01": 9600
   },
   "active_energy_history": {
     "2026-10-29": 320,
@@ -186,7 +186,7 @@
     "2026-12-28": 410,
     "2026-12-29": 10,
     "2026-12-30": 490,
-    "2027-01-01": 40
+    "2027-01-01": 290
   },
   "distance_history": {
     "2026-10-29": 2.7,
@@ -248,7 +248,7 @@
     "2026-12-28": 4.0,
     "2026-12-29": 0.4,
     "2026-12-30": 3.3,
-    "2027-01-01": 1.3
+    "2027-01-01": 7.1
   },
-  "updated_at": "2027-01-01T02:51:53+05:30"
+  "updated_at": "2027-01-01T23:55:02+05:30"
 }
