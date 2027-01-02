@@ -2,7 +2,14 @@
 title: "The Rebirth of Formal Verification"
 date: 2027-01-02
 tags: [formal-verification, ai, software]
+image: /images/formal-verification-2139303066310770688.jpg
+image_width: 1456
+image_height: 583
+twitter_card: summary_large_image
+excerpt: "Formal verification is suddenly cool. AI is changing the cost of proving software correct—and the case for using it."
 ---
+
+![A timeline of articles discussing whether formal methods are cool]({{ site.baseurl }}/images/formal-verification-2139303066310770688.jpg)
 
 *Also published on [X](https://x.com/sambharia/status/2139306842404909231).*
 
@@ -26,7 +33,6 @@ Two forces are acting together in the world right now:
 
 1. The cost of writing code has reduced dramatically with AI, the bottleneck is now code review and verification.
 
-![A timeline of articles discussing whether formal methods are cool]({{ site.baseurl }}/images/formal-verification-2139303066310770688.jpg)
 
 ## The case for Formal Verification
 
@@ -44,9 +50,9 @@ Formally verified software has already gained interest from AI labs — Anthropi
 
 [@bcherny](https://x.com/bcherny) and [@poteto](https://x.com/poteto) have shown interesti in Formal verification for their projects.
 
-[View the referenced post on X](https://x.com/i/status/2102543349102338309)
+https://twitter.com/bcherny/status/2102543349102338309
 
-[View the referenced post on X](https://x.com/i/status/2111926622278521253)
+https://twitter.com/poteto/status/2111926622278521253
 
 ## The case against Formal Verification
 
@@ -60,7 +66,7 @@ Formal verification isn’t a silver bullet. Even if AI makes it cheaper and eas
 
 here’s a few articles I found interesting for the case against Formal verification
 
-[View the referenced post on X](https://x.com/i/status/2130084769702830190)
+https://twitter.com/zeeg/status/2130084769702830190
 
 Here’s some resources I found useful:
 
